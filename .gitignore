@@ -1,0 +1,9 @@
+# Keep runtime operational data and Python cache out of Git by default
+daily_csvs/*.csv
+range_csvs/*.csv
+rider_statuses.json
+rider_phones.json
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db

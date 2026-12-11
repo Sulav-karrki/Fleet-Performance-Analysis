@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FleetPulse — Weekly Rider Scorecard Dashboard</title>
+  <link rel="stylesheet" href="styles.css?v=20261211b" />
+</head>
+<body>
+  <!-- Global Drag & Drop Overlay -->
+  <div id="drop-overlay" class="drop-overlay hidden" aria-hidden="true">
+    <div class="drop-modal">
+      <div class="drop-icon">📊</div>
+      <h2>Drop Weekly Rider Scorecard CSV</h2>
+      <p>Automatically parses metadata, all 33 columns, fleet KPIs, insights, and rider scorecards.</p>
+    </div>
+  </div>
+
+  <!-- Tooltip for Custom SVG/Canvas Charts -->
+  <div id="chart-tooltip" class="chart-tooltip hidden" role="tooltip"></div>
+
+  <!-- Top Executive Header -->
+  <header class="topbar no-print">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">FP</div>
+        <div>
+          <div class="brand-title-row">
+            <h1>FleetPulse Scorecard</h1>
+            <span id="meta-period-pill" class="pill pill-period">No CSV Loaded</span>
+            <span id="meta-file-pill" class="pill pill-file">No CSV loaded</span>
+            <span id="daily-archive-pill" class="pill pill-info" style="cursor:pointer" title="Daily CSVs saved on disk in daily_csvs/">Daily Folder: 0 day(s)</span>
+          </div>
+          <p id="meta-subtitle" class="brand-subtitle">Weekly fleet &amp; individual rider performance presentation</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <label class="btn btn-primary" for="csv-file-input" title="Upload &amp; append one or more daily or weekly CSVs">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          Upload CSV(s)
+        </label>
+        <input id="csv-file-input" type="file" accept=".csv,text/csv" multiple class="sr-only" />
+        <label class="btn btn-secondary" for="csv-folder-input" title="Upload an entire folder of daily CSVs and append them into daily_csvs/">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          Upload Folder
+        </label>
+        <input id="csv-folder-input" type="file" webkitdirectory directory multiple class="sr-only" />
+        <select id="primary-snapshot-select" class="top-snapshot-select" title="Switch active report period"></select>
+        <button id="btn-custom-date" class="btn btn-secondary" type="button" title="Pick a custom single date or custom From–To range">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          <span id="btn-custom-date-label">Custom Date</span>
+        </button>
+        <button id="btn-reset-default" class="btn btn-ghost hidden" type="button">Reset Default</button>
+        <button id="btn-print" class="btn btn-secondary" type="button" title="Print or Save as PDF">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+          Print / PDF
+        </button>
+      </div>
+    </div>
+
+    <!-- Custom Single Date & Date Range Picker Bar -->
+    <div id="custom-date-bar" class="custom-date-bar hidden">
+      <div class="custom-date-controls">
+        <div class="avg-mode-toggle" title="Choose Single Date or From–To Range">
+          <button class="seg-btn active" data-cdate-mode="single" type="button">Single Date</button>
+          <button class="seg-btn" data-cdate-mode="range" type="button">Date Range</button>
+        </div>
+        <div class="filter-group">
+          <label id="custom-date-from-label" for="custom-date-from">Date</label>
+          <input id="custom-date-from" type="date" />
+        </div>
+        <div id="custom-date-to-wrap" class="filter-group hidden">
+          <label for="custom-date-to">To</label>
+          <input id="custom-date-to" type="date" />
+        </div>
+        <button id="btn-apply-custom-date" class="btn btn-primary btn-xs" type="button">Apply Date</button>
+        <button id="btn-clear-custom-date" class="btn btn-ghost btn-xs hidden" type="button">Clear Custom Date</button>
+      </div>
+      <div class="custom-date-presets">
+        <span class="quick-label">Loaded CSV Dates:</span>
+        <div id="custom-date-available-chips" class="chip-tabs"></div>
+      </div>
+    </div>
+
+    <!-- Navigation Tabs + Global Filter Strip -->
+    <div class="nav-bar">
+      <nav class="tabs" role="tablist" aria-label="Dashboard views">
+        <button class="tab-btn active" data-tab="overview" role="tab" aria-selected="true">
+          Executive Overview
+        </button>
+        <button class="tab-btn" data-tab="rider" role="tab" aria-selected="false">
+          Individual Rider Scorecard
+        </button>
+        <button class="tab-btn" data-tab="compliance" role="tab" aria-selected="false">
+          Papers &amp; Telemetry <span id="tab-badge-compliance" class="tab-badge">0</span>
+        </button>
+        <button class="tab-btn" data-tab="explorer" role="tab" aria-selected="false">
+          Full Data Explorer
+        </button>
+      </nav>
+
+      <div id="global-filters" class="filter-strip">
+        <div class="filter-group">
+          <label for="filter-workforce">Workforce</label>
+          <select id="filter-workforce" title="Filter riders by Working, On Leave, or Resigned status">
+            <option value="all" selected>All Workforce (Show Resigned)</option>
+            <option value="working">Active Workforce (Hide Resigned)</option>
+            <option value="leave">On Leave / Hold Only</option>
+            <option value="resigned">Resigned Only</option>
+          </select>
+        </div>
+        <div class="filter-group">
+          <label for="filter-tier">Cash Tier</label>
+          <select id="filter-tier">
+            <option value="all">All Cash Tiers</option>
+            <option value="best">Best (&ge;2,600)</option>
+            <option value="good">Good (2,100–2,599)</option>
+            <option value="push">Push Needed (1,800–2,099)</option>
+            <option value="critical">Critical (&lt;1,800)</option>
+            <option value="zero">Zero Avg Cash (NPR 0)</option>
+          </select>
+        </div>
+        <div class="filter-group">
+          <label for="filter-activity">Activity</label>
+          <select id="filter-activity">
+            <option value="all">All Roster</option>
+            <option value="active">Active (&gt;0 days)</option>
+            <option value="full">Full Week (7 days)</option>
+            <option value="core">Core (5–6 days)</option>
+            <option value="part">Part-Time (1–4 days)</option>
+            <option value="inactive">Inactive (0 days)</option>
+          </select>
+        </div>
+        <div class="filter-group">
+          <label for="filter-bike">Bike Group</label>
+          <select id="filter-bike">
+            <option value="all">All Bikes</option>
+            <option value="BAPRA">BAPRA (Bagmati)</option>
+            <option value="LUPRA">LUPRA (Lumbini)</option>
+            <option value="UNLISTED">Unlisted (No Bike)</option>
+          </select>
+        </div>
+        <div class="filter-group">
+          <label for="filter-attention">Audit Status</label>
+          <select id="filter-attention">
+            <option value="all">All Status</option>
+            <option value="attention">Needs Attention</option>
+            <option value="clean">Clean (No Flag)</option>
+            <option value="findings">Findings Waiting (&gt;0)</option>
+            <option value="missing">Missing Docs (&gt;0)</option>
+          </select>
+        </div>
+        <div class="filter-group filter-search">
+          <label for="filter-search">Search</label>
+          <input id="filter-search" type="search" placeholder="Name, phone, bike..." />
+        </div>
+        <button id="btn-clear-filters" class="btn btn-xs btn-ghost hidden" type="button">Clear</button>
+        <span id="filter-count-pill" class="pill pill-scope">0 / 0 riders</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Print-only Header -->
+  <div class="print-only-header">
+    <h1 id="print-title">FleetPulse Weekly Rider Scorecard</h1>
+    <p id="print-meta"></p>
+  </div>
+
+  <main class="container">
+    <div id="custom-date-notice-banner" class="custom-date-banner hidden"></div>
+    <!-- ==================== VIEW 1: EXECUTIVE OVERVIEW ==================== -->
+    <section id="view-overview" class="view-section active" aria-labelledby="overview-heading">
+      <div class="section-intro">
+        <div>
+          <h2 id="overview-heading">Fleet Executive Brief &amp; Performance Overview</h2>
+          <p id="csv-note-banner" class="muted-note"></p>
+        </div>
+        <div class="avg-mode-toggle no-print" title="Switch average denominator displayed prominently on Hero KPIs">
+          <span>Average Basis:</span>
+          <button class="seg-btn active" data-avg-mode="active" type="button">Active Riders</button>
+          <button class="seg-btn" data-avg-mode="all" type="button">All Roster</button>
+        </div>
+      </div>
+
+      <!-- Auto-generated Manager Briefing Banner -->
+      <article id="executive-brief-card" class="brief-banner"></article>
+
+      <!-- Hero KPI Cards (6 Core Domains) -->
+      <div id="hero-kpi-grid" class="hero-kpi-grid"></div>
+
+      <!-- Daily Cash Collection Target Tier Summary (%) -->
+      <section id="cash-tier-panel" class="card panel">
+        <div class="panel-header">
+          <div>
+            <h3>Avg Daily Cash Target Tiers (% of Riders)</h3>
+            <p class="panel-sub">Riders ranked and grouped by <code>Avg daily cash collection (NPR)</code>: <strong>Critical (&lt;1,800)</strong>, <strong>Push Needed (1,800–2,099)</strong>, <strong>Good (2,100–2,599)</strong>, and <strong>Best (&ge;2,600)</strong>. Click any tier to review &amp; follow up its riders.</p>
+          </div>
+          <span id="tier-summary-scope-pill" class="pill pill-info">All Roster</span>
+        </div>
+        <div id="tier-stacked-bar" class="tier-stacked-bar"></div>
+        <div id="cash-tier-cards" class="cash-tier-cards"></div>
+      </section>
+
+      <!-- All-Metrics Totals & Averages KPI Matrix -->
+      <section class="card panel">
+        <div class="panel-header">
+          <div>
+            <h3>Complete Metric Totals &amp; Averages</h3>
+            <p class="panel-sub">Every numeric column from the CSV summarized with Fleet Total (Sum), Roster Average, Active-Rider Average, Active Median, and Min–Max range.</p>
+          </div>
+          <div class="chip-tabs no-print" id="kpi-category-tabs">
+            <button class="chip active" data-kpi-cat="all" type="button">All Metrics</button>
+            <button class="chip" data-kpi-cat="revenue" type="button">Revenue &amp; Bonus</button>
+            <button class="chip" data-kpi-cat="volume" type="button">Rides &amp; Fares</button>
+            <button class="chip" data-kpi-cat="effort" type="button">Hours &amp; Distance</button>
+            <button class="chip" data-kpi-cat="targets" type="button">Targets &amp; Rates</button>
+            <button class="chip" data-kpi-cat="compliance" type="button">Docs &amp; Findings</button>
+          </div>
+        </div>
+        <div id="all-metrics-kpi-grid" class="all-kpi-grid"></div>
+      </section>
+
+      <!-- Automated Insights Engine -->
+      <section class="card panel">
+        <div class="panel-header">
+          <div>
+            <h3>Automated Fleet &amp; Operational Insights</h3>
+            <p class="panel-sub">Auto-computed patterns, Pareto concentration, yield anomalies, paper/finding risks, and telemetry flags ready for your management briefing.</p>
+          </div>
+          <div class="chip-tabs no-print" id="insight-filter-tabs">
+            <button class="chip active" data-insight-cat="all" type="button">All Insights</button>
+            <button class="chip" data-insight-cat="performance" type="button">Performance</button>
+            <button class="chip" data-insight-cat="efficiency" type="button">Efficiency</button>
+            <button class="chip" data-insight-cat="compliance" type="button">Papers &amp; Findings</button>
+            <button class="chip" data-insight-cat="integrity" type="button">Data Integrity</button>
+          </div>
+        </div>
+        <div id="insights-grid" class="insights-grid"></div>
+      </section>
+
+      <!-- Interactive Charts Grid -->
+      <div class="charts-grid">
+        <!-- Chart 1: Rider Leaderboard -->
+        <section class="card panel chart-card chart-wide">
+          <div class="panel-header">
+            <div>
+              <h3>Rider Leaderboard &amp; Fleet Benchmark</h3>
+              <p class="panel-sub">Click any rider bar to open their 1-on-1 Rider Scorecard. Dashed line marks Fleet Active Average.</p>
+            </div>
+            <div class="chart-controls no-print">
+              <select id="leaderboard-metric">
+                <option value="totalCash">Total Cash (NPR)</option>
+                <option value="avgDailyCash">Avg Daily Cash (NPR)</option>
+                <option value="rides">Total Rides</option>
+                <option value="avgRidesPerDay">Avg Rides / Active Day</option>
+                <option value="onlineHours">Online Hours</option>
+                <option value="cashPerHour">Hourly Yield (NPR/hr)</option>
+                <option value="bonus">Bonus (NPR)</option>
+                <option value="avgFare">Average Fare (NPR)</option>
+                <option value="utilization">Vehicle Utilization (%)</option>
+              </select>
+              <select id="leaderboard-limit">
+                <option value="15">Top 15</option>
+                <option value="25">Top 25</option>
+                <option value="all">All Filtered</option>
+                <option value="bottom15">Bottom 15</option>
+              </select>
+            </div>
+          </div>
+          <div id="chart-leaderboard" class="chart-container"></div>
+        </section>
+
+        <!-- Chart 2: Performance Quadrant Scatter -->
+        <section class="card panel chart-card chart-wide">
+          <div class="panel-header">
+            <div>
+              <h3>Effort vs. Earnings Quadrant (Online Hours vs. Cash Collection)</h3>
+              <p class="panel-sub">Bubble size = Rides · Diagonal slope = Fleet average hourly yield · Click any bubble to inspect rider.</p>
+            </div>
+            <div class="legend-inline">
+              <span class="leg-item"><i class="dot dot-star"></i>High Yield (&ge;300 NPR/hr, &ge;35h)</span>
+              <span class="leg-item"><i class="dot dot-sprint"></i>Part-Time High Yield</span>
+              <span class="leg-item"><i class="dot dot-grind"></i>High Hours / Low Yield</span>
+              <span class="leg-item"><i class="dot dot-low"></i>Low Activity / Risk</span>
+            </div>
+          </div>
+          <div id="chart-quadrant" class="chart-container"></div>
+        </section>
+
+        <!-- Chart 3: Attendance Tier & Pareto -->
+        <section class="card panel chart-card">
+          <div class="panel-header">
+            <div>
+              <h3>Attendance Tiers &amp; Revenue Concentration</h3>
+              <p class="panel-sub">Share of riders vs. share of fleet cash by Active Days worked (0–7 days).</p>
+            </div>
+          </div>
+          <div id="chart-tiers" class="chart-container"></div>
+        </section>
+
+        <!-- Chart 4: Daily Targets Achievement -->
+        <section class="card panel chart-card">
+          <div class="panel-header">
+            <div>
+              <h3>Daily Target Achievement Distribution</h3>
+              <p class="panel-sub">How many days riders hit NPR 2,600 Cash, 20 Rides, and 8h Online targets.</p>
+            </div>
+          </div>
+          <div id="chart-targets" class="chart-container"></div>
+        </section>
+
+        <!-- Chart 5: Bike Group & Fleet Comparison -->
+        <section class="card panel chart-card">
+          <div class="panel-header">
+            <div>
+              <h3>Fleet Group Comparison (BAPRA vs. LUPRA vs. Unlisted)</h3>
+              <p class="panel-sub">Average daily production, hourly yield, and ticket size across registration groups.</p>
+            </div>
+          </div>
+          <div id="chart-groups" class="chart-container"></div>
+        </section>
+
+        <!-- Chart 6: Papers & Attention Drivers -->
+        <section class="card panel chart-card">
+          <div class="panel-header">
+            <div>
+              <h3>Attention, Document &amp; Finding Drivers</h3>
+              <p class="panel-sub">Root causes flagged in <code>Needs attention</code>, missing papers, and pending findings.</p>
+            </div>
+          </div>
+          <div id="chart-compliance" class="chart-container"></div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: INDIVIDUAL RIDER SCORECARD ==================== -->
+    <section id="view-rider" class="view-section" aria-labelledby="rider-heading">
+      <div class="rider-toolbar-stack card no-print">
+        <div class="rider-filter-row">
+          <div class="rider-tier-filter-wrap">
+            <span class="quick-label">Filter by Cash Tier:</span>
+            <div id="rider-tier-pills" class="chip-tabs"></div>
+          </div>
+          <div class="rider-sort-wrap">
+            <label class="toggle-check" title="Exclude riders with NPR 0 average cash collection from Critical % and queue">
+              <input id="rider-exclude-zero-cash" type="checkbox" checked />
+              <span>Exclude Avg NPR 0</span>
+            </label>
+            <label class="toggle-check" title="Show or hide riders marked as Resigned in the follow-up queue">
+              <input id="rider-include-resigned" type="checkbox" checked />
+              <span>Include Resigned</span>
+            </label>
+            <label for="rider-sort-select">Sort Riders:</label>
+            <select id="rider-sort-select">
+              <option value="dailyCashAsc">Avg Daily Cash: Low &rarr; High (Follow-up Priority)</option>
+              <option value="dailyCashDesc">Avg Daily Cash: High &rarr; Low (Rank #1+)</option>
+              <option value="dropDesc">Biggest Daily Cash Drop vs Comparison</option>
+              <option value="totalCashDesc">Total Cash: High &rarr; Low</option>
+              <option value="yieldDesc">Hourly Yield (NPR/hr): High &rarr; Low</option>
+              <option value="activeDaysAsc">Active Days: Low &rarr; High</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="rider-toolbar-main">
+          <div class="rider-select-wrap">
+            <label for="rider-select">Select Rider for 1-on-1 Review (<span id="rider-filtered-count">0</span> in view)</label>
+            <div class="rider-nav-controls">
+              <button id="btn-prev-rider" class="btn btn-secondary btn-icon" type="button" title="Previous Rider">&larr;</button>
+              <select id="rider-select"></select>
+              <button id="btn-next-rider" class="btn btn-secondary btn-icon" type="button" title="Next Rider">&rarr;</button>
+            </div>
+          </div>
+          <div class="rider-quick-picks">
+            <span class="quick-label">Quick Jump:</span>
+            <div id="rider-quick-chips" class="chip-tabs"></div>
+          </div>
+          <div class="rider-toolbar-btns">
+            <a id="btn-wa-active-rider" class="btn btn-wa" href="https://wa.me/" target="_blank" rel="noopener noreferrer" title="Open WhatsApp Click-to-Chat for selected rider">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+              <span>WhatsApp Chat</span>
+            </a>
+            <button id="btn-copy-brief" class="btn btn-secondary" type="button" title="Copy call/WhatsApp follow-up summary">
+              Copy Follow-Up Brief
+            </button>
+            <button id="btn-print-rider" class="btn btn-primary" type="button">
+              Print Rider Handout
+            </button>
+          </div>
+        </div>
+
+        <div class="rider-queue-wrap">
+          <div class="rider-queue-head">
+            <span id="rider-queue-title" class="quick-label">Follow-up Queue</span>
+            <span class="muted-note" style="margin:0">Click any rider pill to open their scorecard &amp; trend</span>
+          </div>
+          <div id="rider-tier-queue" class="rider-tier-queue"></div>
+        </div>
+      </div>
+
+      <!-- WhatsApp Click-to-Chat Bottom Performers & Tier Outreach Section -->
+      <section id="whatsapp-outreach-panel" class="card panel wa-panel no-print">
+        <div class="panel-header wa-panel-head">
+          <div>
+            <h3>WhatsApp Click-to-Chat Outreach Queue</h3>
+            <p id="wa-panel-sub" class="panel-sub">Lowest non-zero earners sorted first · One-click pre-filled coaching messages for every rider.</p>
+          </div>
+          <div class="wa-header-controls">
+            <label class="toggle-check" title="Hide Resigned and On Leave riders from the WhatsApp outreach list">
+              <input id="wa-exclude-inactive" type="checkbox" checked />
+              <span>Exclude Resigned &amp; On Leave</span>
+            </label>
+            <label class="toggle-check" title="Hide riders with NPR 0 average cash collection">
+              <input id="wa-hide-zero" type="checkbox" />
+              <span>Hide NPR 0</span>
+            </label>
+            <button id="btn-toggle-wa-phone-editor" class="btn btn-secondary btn-xs" type="button" title="Show or hide custom WhatsApp phone number entry">Custom Numbers</button>
+            <button id="btn-clear-wa-sent" class="btn btn-ghost btn-xs hidden" type="button" title="Clear sent today badges">Clear Sent Badges</button>
+            <button id="btn-toggle-wa-panel" class="btn btn-secondary btn-xs" type="button">Collapse</button>
+          </div>
+        </div>
+
+        <div id="wa-section-tabs" class="chip-tabs wa-section-tabs"></div>
+
+        <div id="wa-outreach-body" class="wa-outreach-grid">
+          <div id="wa-rider-list" class="wa-rider-list"></div>
+          <div id="wa-composer-box" class="wa-composer-box"></div>
+        </div>
+      </section>
+
+      <div id="rider-scorecard-content"></div>
+    </section>
+
+    <!-- ==================== VIEW 3: PAPERS & TELEMETRY ==================== -->
+    <section id="view-compliance" class="view-section" aria-labelledby="compliance-heading">
+      <div class="section-intro">
+        <div>
+          <h2 id="compliance-heading">Documents, Findings &amp; Telemetry Integrity Audit</h2>
+          <p class="muted-note">Action items requiring manager follow-up: unlisted riders, missing papers, pending misuse decisions, and shared-bike odometer overlaps.</p>
+        </div>
+      </div>
+
+      <div id="compliance-summary-cards" class="hero-kpi-grid"></div>
+
+      <div class="compliance-grid">
+        <section class="card panel chart-wide" id="daily-archive-panel">
+          <div class="panel-header">
+            <div>
+              <h3>Daily CSV Folder Archive (<code>daily_csvs/</code>)</h3>
+              <p class="panel-sub">Every 1-day CSV uploaded (single files or an entire folder) is saved and deduplicated by date here so you can filter any custom date range and view true day-by-day rider trends.</p>
+            </div>
+            <div class="explorer-actions no-print">
+              <label class="btn btn-primary btn-xs" for="csv-folder-input">+ Append Folder of Daily CSVs</label>
+              <label class="btn btn-secondary btn-xs" for="csv-file-input">+ Append CSV File(s)</label>
+            </div>
+          </div>
+          <div id="table-daily-archive" class="mini-table-wrap"></div>
+        </section>
+
+        <section class="card panel chart-wide" id="workforce-registry-panel">
+          <div class="panel-header">
+            <div>
+              <h3>Workforce Status &amp; Resigned Riders Registry (Preserved Across All CSV Uploads)</h3>
+              <p class="panel-sub">Manually marked <strong>Resigned</strong> and <strong>On Leave</strong> statuses are saved in browser storage and automatically re-applied whenever you upload future weekly/daily CSVs.</p>
+            </div>
+            <div class="explorer-actions no-print">
+              <button id="btn-export-statuses" class="btn btn-secondary btn-xs" type="button" title="Save portable JSON backup of resigned/on-leave statuses">Export Status Backup (.json)</button>
+              <label class="btn btn-secondary btn-xs" for="status-backup-input" title="Restore saved rider statuses from a JSON backup file">Import Backup (.json)</label>
+              <input id="status-backup-input" type="file" accept=".json,application/json" class="sr-only" />
+            </div>
+          </div>
+          <div id="table-workforce-registry" class="mini-table-wrap"></div>
+        </section>
+
+        <section class="card panel">
+          <div class="panel-header">
+            <div>
+              <h3>Serious Misuse Findings Waiting for Decision</h3>
+              <p class="panel-sub">Riders with pending findings that require manager review.</p>
+            </div>
+          </div>
+          <div id="table-findings-waiting" class="mini-table-wrap"></div>
+        </section>
+
+        <section class="card panel">
+          <div class="panel-header">
+            <div>
+              <h3>Shared-Bike Telemetry &amp; Odometer Overlap Clusters</h3>
+              <p class="panel-sub">Riders sharing identical GPS Kilometers &amp; Vehicle Utilization (%), indicating shared vehicle usage or double-counted bike odometer.</p>
+            </div>
+          </div>
+          <div id="telemetry-clusters-list" class="stack-list"></div>
+        </section>
+
+        <section class="card panel chart-wide">
+          <div class="panel-header">
+            <div>
+              <h3>Riders Riding Company Bikes Without Yango Listing (Papers Unknown)</h3>
+              <p class="panel-sub">Blank <code>Bike</code> column in Yango export — verify physical bike assignment and onboard documents.</p>
+            </div>
+          </div>
+          <div id="table-unlisted-riders" class="mini-table-wrap"></div>
+        </section>
+
+        <section class="card panel">
+          <div class="panel-header">
+            <div>
+              <h3>Missing Documents Action List</h3>
+              <p class="panel-sub">Sorted by number of missing required documents.</p>
+            </div>
+          </div>
+          <div id="table-missing-docs" class="mini-table-wrap"></div>
+        </section>
+
+        <section class="card panel">
+          <div class="panel-header">
+            <div>
+              <h3>Mapping Issues &amp; Ghost Telemetry Alerts</h3>
+              <p class="panel-sub">High likely mapping issues (not counted) or kilometers logged with zero rides.</p>
+            </div>
+          </div>
+          <div id="table-mapping-alerts" class="mini-table-wrap"></div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 4: FULL DATA EXPLORER ==================== -->
+    <section id="view-explorer" class="view-section" aria-labelledby="explorer-heading">
+      <section class="card panel">
+        <div class="panel-header">
+          <div>
+            <h2 id="explorer-heading">Interactive Rider Data Explorer</h2>
+            <p class="panel-sub">Click any column header to sort. Click any rider row to open their 1-on-1 Scorecard.</p>
+          </div>
+          <div class="explorer-actions no-print">
+            <div class="chip-tabs" id="column-preset-tabs">
+              <button class="chip active" data-preset="essentials" type="button">Manager Essentials</button>
+              <button class="chip" data-preset="revenue" type="button">Revenue &amp; Targets</button>
+              <button class="chip" data-preset="telemetry" type="button">Time &amp; Telemetry</button>
+              <button class="chip" data-preset="compliance" type="button">Docs &amp; Audit</button>
+              <button class="chip" data-preset="all" type="button">All Columns (38)</button>
+            </div>
+            <button id="btn-export-csv" class="btn btn-secondary" type="button">Export Filtered CSV</button>
+          </div>
+        </div>
+        <div id="explorer-table-wrap" class="table-scroll"></div>
+      </section>
+    </section>
+  </main>
+
+  <footer class="footer no-print">
+    <span>FleetPulse Weekly Scorecard · Works 100% locally in your browser · Drop any future <code>rider-scorecard.csv</code> to auto-update</span>
+  </footer>
+
+  <script src="default-data.js?v=20261211b"></script>
+  <script src="dashboard.js?v=20261211b"></script>
+</body>
+</html>
