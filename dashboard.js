@@ -98,7 +98,7 @@
     sortKey: "cash",
     sortDir: "desc",
     timePrefs: {
-      filter: "all", // "all" | "flagged" | "zeroOnline" | "clean" | "early" | "late"
+      filter: "all", // "all" | "flagged" | "clean" | "early" | "late"
       vehicleFilter: "all", // "all" | "bike" | "scooter"
       sortKey: "outsideDiff",
       sortDir: "desc"
@@ -7588,10 +7588,25 @@
   // 11C. GATE & TIME ANALYSIS TAB (EXIT/ENTRY, HRS OUTSIDE VS WORKING HRS)
   // =========================================================================
   function computeTimeGateAnalysis(riders) {
-    const gateRiders = (riders || []).filter(r => r.hasTimeTelemetry);
-    if (!gateRiders.length) return null;
+    const telemetryPool = (riders || []).filter(r => r.hasTimeTelemetry);
+    if (!telemetryPool.length) return null;
 
-    const activeOrOut = gateRiders.filter(r => (r.hrsOutside || 0) > 0 || r.onlineHours > 0 || r.exitMinutes !== null || r.activeDays > 0);
+    const gateRiders = telemetryPool
+      .map(r => {
+        if (Object.prototype.hasOwnProperty.call(r, "timeTabGate")) return r.timeTabGate;
+        return (r.onlineHours || 0) > 0 ? r : null;
+      })
+      .filter(Boolean);
+    const ignoredZeroWorkCount = telemetryPool.length - gateRiders.length;
+    if (!gateRiders.length) {
+      return {
+        emptyDueToZeroWork: true,
+        ignoredZeroWorkCount,
+        gateRiders: []
+      };
+    }
+
+    const activeOrOut = gateRiders;
     const totalHrsOutside = sum(gateRiders.map(r => r.hrsOutside || 0));
     const totalWorkingHours = sum(gateRiders.map(r => r.onlineHours || 0));
     const totalDiffHours = Math.round((totalHrsOutside - totalWorkingHours) * 100) / 100;
@@ -7600,7 +7615,6 @@
     const totalCash = sum(gateRiders.map(r => r.cash || 0));
 
     const flaggedRiders = gateRiders.filter(r => r.isOutsideFlagged);
-    const zeroWorkFlagged = flaggedRiders.filter(r => (r.onlineHours || 0) === 0);
     const totalFlaggedDays = sum(gateRiders.map(r => r.flaggedOutsideDays || (r.isOutsideFlagged ? 1 : 0)));
 
     const denomDays = totalGateDays > 0 ? totalGateDays : Math.max(1, totalActiveDays);
@@ -7684,6 +7698,8 @@
     const hasVehicleTypes = gateRiders.some(r => r.vehicleType);
 
     return {
+      emptyDueToZeroWork: false,
+      ignoredZeroWorkCount,
       gateRiders,
       activeOrOut,
       totalHrsOutside,
@@ -7701,7 +7717,6 @@
       avgExitTime,
       avgEntryTime,
       flaggedRiders,
-      zeroWorkFlagged,
       totalFlaggedDays,
       exitBands,
       outsideBands,
@@ -7950,18 +7965,36 @@
       return;
     }
 
+    if (data.emptyDueToZeroWork) {
+      if (badgeEl) badgeEl.textContent = "0";
+      if (exportBtn) exportBtn.classList.add("hidden");
+      if (bannerEl) bannerEl.textContent = `0 working riders in Gate & Time (${data.ignoredZeroWorkCount} riders with 0 working hours excluded).`;
+      if (bodyEl) {
+        bodyEl.innerHTML = `
+          <section class="card panel cost-empty-state">
+            <h3>No Riders With Working Hours &gt; 0</h3>
+            <p>
+              All <strong>${data.ignoredZeroWorkCount}</strong> rider record(s) in the current filter have <strong>0 working hours</strong> and are ignored in the Gate &amp; Time tab.
+            </p>
+          </section>
+        `;
+      }
+      return;
+    }
+
     if (badgeEl) badgeEl.textContent = String(data.flaggedRiders.length);
     if (exportBtn) exportBtn.classList.remove("hidden");
     if (bannerEl) {
-      bannerEl.textContent = `Showing ${data.gateRiders.length} riders for ${state.metadata.period} · ${data.flaggedRiders.length} flagged (> +2.0 hrs outside vs. working hours).`;
+      const ignNote = data.ignoredZeroWorkCount > 0 ? ` · ${data.ignoredZeroWorkCount} w/ 0 working hrs excluded` : "";
+      bannerEl.textContent = `Showing ${data.gateRiders.length} riders with working hours > 0 for ${state.metadata.period}${ignNote} · ${data.flaggedRiders.length} flagged (> +2.0 hrs outside vs. working hours).`;
     }
 
+    if (state.timePrefs.filter === "zeroOnline") state.timePrefs.filter = "all";
     let tablePool = [...data.gateRiders];
     if (state.timePrefs.vehicleFilter !== "all") {
       tablePool = tablePool.filter(r => r.vehicleType === state.timePrefs.vehicleFilter);
     }
     if (state.timePrefs.filter === "flagged") tablePool = tablePool.filter(r => r.isOutsideFlagged);
-    else if (state.timePrefs.filter === "zeroOnline") tablePool = tablePool.filter(r => r.isOutsideFlagged && r.onlineHours === 0);
     else if (state.timePrefs.filter === "clean") tablePool = tablePool.filter(r => !r.isOutsideFlagged);
     else if (state.timePrefs.filter === "early") tablePool = tablePool.filter(r => r.exitMinutes !== null && r.exitMinutes < 480);
     else if (state.timePrefs.filter === "late") tablePool = tablePool.filter(r => r.exitMinutes !== null && r.exitMinutes >= 600);
@@ -7995,8 +8028,8 @@
             Fleet logged <strong>${fmtNum(data.totalHrsOutside, 1)} hrs outside</strong> (<strong>${fmtNum(data.avgOutsidePerDay, 1)}h/gate day</strong>) vs.
             <strong>${fmtNum(data.totalWorkingHours, 1)} working hours</strong> (<strong>${fmtNum(data.avgWorkingPerDay, 1)}h/d</strong>) — a total unworked outside gap of
             <strong>${data.totalDiffHours >= 0 ? "+" : ""}${fmtNum(data.totalDiffHours, 1)} hrs</strong> (<strong>${data.avgDiffPerDay >= 0 ? "+" : ""}${fmtNum(data.avgDiffPerDay, 1)}h/d</strong>).
-            <strong>${data.flaggedRiders.length} of ${data.gateRiders.length} riders</strong> exceeded working hours by <strong>&gt; 2.0 hrs</strong>
-            (${data.zeroWorkFlagged.length} took bikes outside &gt;2h with 0 working hrs).
+            <strong>${data.flaggedRiders.length} of ${data.gateRiders.length} working riders</strong> exceeded working hours by <strong>&gt; 2.0 hrs</strong>
+            (${((data.flaggedRiders.length / Math.max(1, data.gateRiders.length)) * 100).toFixed(0)}% of working gate roster${data.ignoredZeroWorkCount ? ` · ${data.ignoredZeroWorkCount} zero-working-hr rider(s) ignored` : ""}).
             Exit timing cash impact: ${exitSpreadTxt}.
           </p>
         </div>
@@ -8037,7 +8070,7 @@
         <div class="hero-kpi ${data.flaggedRiders.length ? "kpi-coral" : "kpi-emerald"}">
           <div class="kpi-label">Flagged (&gt; +2.0h Gap)</div>
           <div class="kpi-value">${data.flaggedRiders.length} riders</div>
-          <div class="kpi-sub">${data.zeroWorkFlagged.length} w/ 0h work · ${data.totalFlaggedDays} flagged day(s)</div>
+          <div class="kpi-sub">${((data.flaggedRiders.length / Math.max(1, data.gateRiders.length)) * 100).toFixed(0)}% of working · ${data.totalFlaggedDays} flagged day(s)</div>
         </div>
         <div class="hero-kpi kpi-navy">
           <div class="kpi-label">Avg Exit &amp; Entry Time</div>
@@ -8133,7 +8166,6 @@
           <div class="chip-tabs no-print">
             <button class="chip ${state.timePrefs.filter === "all" ? "active" : ""}" data-time-filter="all" type="button">All (${data.gateRiders.length})</button>
             <button class="chip ${state.timePrefs.filter === "flagged" ? "active" : ""}" data-time-filter="flagged" type="button">Flagged &gt; +2h (${data.flaggedRiders.length})</button>
-            <button class="chip ${state.timePrefs.filter === "zeroOnline" ? "active" : ""}" data-time-filter="zeroOnline" type="button">0h Working Out (${data.zeroWorkFlagged.length})</button>
             <button class="chip ${state.timePrefs.filter === "clean" ? "active" : ""}" data-time-filter="clean" type="button">Clean &le; +2h (${data.gateRiders.length - data.flaggedRiders.length})</button>
             <button class="chip ${state.timePrefs.filter === "early" ? "active" : ""}" data-time-filter="early" type="button">Exit &lt; 8 AM</button>
             <button class="chip ${state.timePrefs.filter === "late" ? "active" : ""}" data-time-filter="late" type="button">Exit &ge; 10 AM</button>
@@ -8165,7 +8197,7 @@
                 const avgCashGate = getAvgCashPerGate(row);
                 const diffCls = row.isOutsideFlagged ? "pill-bad" : (row.outsideDiff > 0 ? "pill-warn" : "pill-ok");
                 const flagBadge = row.isOutsideFlagged
-                  ? (row.onlineHours === 0 ? `<span class="pill pill-bad">0h Work &gt;2h Out</span>` : `<span class="pill pill-bad">Flagged (&gt; +2h)</span>`)
+                  ? `<span class="pill pill-bad">Flagged (&gt; +2h)</span>`
                   : `<span class="pill pill-ok">Clean</span>`;
                 return `
                   <tr class="clickable-row" data-time-open-rider="${escHtml(row.id)}">
@@ -8405,6 +8437,60 @@
       const isOutsideFlagged = flaggedOutsideDays > 0 || (outsideDenom > 0 ? (avgOutsideDiffPerDay !== null && avgOutsideDiffPerDay > 2) : (outsideDiff !== null && outsideDiff > 2));
       const outsideCashPerHour = hrsOutside !== null && hrsOutside > 0 ? cash / hrsOutside : null;
 
+      // Dedicated Gate & Time view slice: strictly ignore days where working (online) hours == 0
+      const workGateParts = parts.filter(p => p.hasTimeTelemetry && (p.onlineHours || 0) > 0);
+      let timeTabGate = null;
+      if (workGateParts.length) {
+        const wgOutVals = workGateParts.map(p => p.hrsOutside).filter(v => v !== null && v !== undefined);
+        const wgHrsOutside = wgOutVals.length ? Math.round(sum(wgOutVals) * 100) / 100 : null;
+        const wgOnlineHours = sum(workGateParts.map(p => p.onlineHours));
+        const wgCash = sum(workGateParts.map(p => p.cash));
+        const wgActiveDays = sum(workGateParts.map(p => p.activeDays));
+        const wgGateDays = workGateParts.reduce((acc, p) => {
+          if ((p.gateDays || 0) > 0) return acc + p.gateDays;
+          return acc + (((p.hrsOutside !== null && p.hrsOutside > 0) || p.exitMinutes !== null || p.entryMinutes !== null) ? (p.windowDays > 1 ? p.activeDays : 1) : 0);
+        }, 0);
+        const wgExitMins = workGateParts.map(p => p.exitMinutes).filter(v => v !== null && v !== undefined);
+        const wgEntryMins = workGateParts.map(p => p.entryMinutes).filter(v => v !== null && v !== undefined);
+        const wgExitMinutes = wgExitMins.length ? Math.round(mean(wgExitMins)) : null;
+        const wgEntryMinutes = wgEntryMins.length ? computeAverageEntryMinutes(wgExitMins, wgEntryMins) : null;
+        const wgOutsideDiff = wgHrsOutside !== null ? Math.round((wgHrsOutside - wgOnlineHours) * 100) / 100 : null;
+        const wgFlaggedDays = workGateParts.filter(p => p.isOutsideFlagged).length;
+        const wgDenom = wgGateDays > 0 ? wgGateDays : Math.max(1, wgActiveDays);
+        const wgAvgHrsOutside = wgHrsOutside !== null && wgDenom > 0 ? wgHrsOutside / wgDenom : null;
+        const wgAvgDiff = wgOutsideDiff !== null && wgDenom > 0 ? wgOutsideDiff / wgDenom : null;
+        timeTabGate = {
+          id: `comb_${idx}_${latestPart.rider}`,
+          rider: latestPart.rider,
+          phone,
+          phoneKey,
+          nameKey: base.nameKey,
+          bike,
+          vehicleType,
+          bikeDisplay,
+          workStatus: latestPart.workStatus,
+          workStatusLabel: latestPart.workStatusLabel,
+          workStatusPillCls: latestPart.workStatusPillCls,
+          activeDays: wgActiveDays,
+          gateDays: wgGateDays,
+          exitMinutes: wgExitMinutes,
+          entryMinutes: wgEntryMinutes,
+          exitTime: wgExitMinutes !== null ? formatMinutesToTime12h(wgExitMinutes) : "",
+          entryTime: wgEntryMinutes !== null ? formatMinutesToTime12h(wgEntryMinutes) : "",
+          hrsOutside: wgHrsOutside,
+          onlineHours: wgOnlineHours,
+          outsideDiff: wgOutsideDiff,
+          avgHrsOutsidePerDay: wgAvgHrsOutside,
+          avgOutsideDiffPerDay: wgAvgDiff,
+          flaggedOutsideDays: wgFlaggedDays,
+          isOutsideFlagged: wgFlaggedDays > 0 || (wgAvgDiff !== null && wgAvgDiff > 2),
+          cash: wgCash,
+          cashPerHour: wgOnlineHours > 0 ? wgCash / wgOnlineHours : 0,
+          outsideCashPerHour: wgHrsOutside !== null && wgHrsOutside > 0 ? wgCash / wgHrsOutside : null,
+          hasTimeTelemetry: true
+        };
+      }
+
       return {
         ...latestPart,
         id: `comb_${idx}_${latestPart.rider}`,
@@ -8430,6 +8516,7 @@
         isOutsideFlagged,
         outsideCashPerHour,
         hasTimeTelemetry,
+        timeTabGate,
         activeDays,
         windowDays,
         rides,
