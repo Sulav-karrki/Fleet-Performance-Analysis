@@ -2968,7 +2968,7 @@
     if (r.activeDays === 0) {
       actionPlan.push(`Verify bike custody (${r.bikeDisplay}) & reactivate rider immediately.`);
     } else {
-      if (r.avgDailyOnlineHours < 7) actionPlan.push(`Increase shift duration from ${r.avgDailyOnlineHours}h/d toward 8h+/d.`);
+      if (r.avgDailyOnlineHours < 7) actionPlan.push(`Increase shift duration from ${fmtNum(r.avgDailyOnlineHours, 1)}h/d toward 8h+/d.`);
       if (r.cashPerHour < fleetSummary.fleetCashPerHour * 0.9) actionPlan.push(`Improve hourly yield (${fmtNPR(r.cashPerHour, 0)}/hr vs fleet ${fmtNPR(fleetSummary.fleetCashPerHour, 0)}/hr) by targeting peak morning/evening zones.`);
       if (r.activeDays < 6) actionPlan.push(`Raise weekly attendance from ${r.activeDays}d to 6+ active days.`);
       if (r.isUnlisted) actionPlan.push("Bind Yango bike plate assignment & collect KYC docs.");
@@ -4500,7 +4500,17 @@
     const trendNotesEl = document.getElementById("rider-trend-notes-strip");
     if (trendWrap) {
       trendWrap.innerHTML = "";
-      const svgEl = buildTrendLineSVGElement(r, state.trendMetric, scope);
+      const trendInfo = getTrendSnapshots(scope, r);
+      const svgEl = buildTrendLineSVGElement(r, state.trendMetric, scope, trendInfo);
+      if (trendInfo.usedRiderFallback && trendInfo.snaps.length && typeof svgEl !== "string") {
+        const noteP = document.createElement("p");
+        noteP.className = "muted-note";
+        noteP.style.margin = "0 0 8px";
+        const s0 = trendInfo.snaps[0].metadata.startDate || trendInfo.snaps[0].shortLabel;
+        const s1 = trendInfo.snaps[trendInfo.snaps.length - 1].metadata.endDate || trendInfo.snaps[trendInfo.snaps.length - 1].shortLabel;
+        noteP.textContent = `Not present in the fleet's latest 10 CSVs — showing ${r.rider}'s latest ${trendInfo.snaps.length} available day(s) (${s0} to ${s1}).`;
+        trendWrap.appendChild(noteP);
+      }
       if (typeof svgEl === "string") trendWrap.innerHTML = svgEl;
       else trendWrap.appendChild(svgEl);
     }
@@ -4517,7 +4527,7 @@
       if (!combinedHist.length) {
         trendNotesEl.innerHTML = "";
       } else {
-        const plottedRanges = getTrendSnapshots(scope).map(s => ({ s: s.metadata.startDate, e: s.metadata.endDate }));
+        const plottedRanges = getTrendSnapshots(scope, r).snaps.map(s => ({ s: s.metadata.startDate, e: s.metadata.endDate }));
         trendNotesEl.innerHTML = combinedHist.map(ev => {
           const onChart = plottedRanges.some(rng => rng.s && rng.e && ev.effectiveDate >= rng.s && ev.effectiveDate <= rng.e);
           if (ev.kind === "wa_sent") {
@@ -4663,7 +4673,7 @@
     });
   }
 
-  function getTrendSnapshots(scope = null) {
+  function getTrendSnapshots(scope = null, r = null) {
     const dailySnaps = getDailySnapshots();
     const activePrimary = getPrimarySnapshot();
     const winMode = (state.trendWindow === "selected" && !(scope?.mode === "daily_slice" || state.customDate.active))
@@ -4684,6 +4694,7 @@
           const kb = `${b.metadata.endDate || ""}_${String(b.metadata.windowDays).padStart(2, "0")}`;
           return ka.localeCompare(kb);
         });
+    let usedRiderFallback = false;
 
     if (winMode === "selected") {
       if (scope?.mode === "daily_slice" && scope.startDate && scope.endDate) {
@@ -4709,13 +4720,40 @@
         const capped = snaps.filter(s => s.metadata.endDate && s.metadata.endDate <= capEnd);
         if (capped.length) snaps = capped;
       }
-      snaps = snaps.slice(-10);
+      const tail10 = snaps.slice(-10);
+      if (r && tail10.length && !tail10.some(s => findRiderInSnapshot(s, r))) {
+        let lastMatchIdx = -1;
+        for (let i = snaps.length - 1; i >= 0; i--) {
+          if (findRiderInSnapshot(snaps[i], r)) {
+            lastMatchIdx = i;
+            break;
+          }
+        }
+        if (lastMatchIdx >= 0) {
+          let anchorEnd = lastMatchIdx;
+          const evDates = [
+            ...(r.workStatusHistory || []).map(ev => ev.effectiveDate),
+            ...getRiderWaSentHistory(r).map(ev => ev.date)
+          ].filter(Boolean);
+          for (let j = lastMatchIdx + 1; j <= Math.min(snaps.length - 1, lastMatchIdx + 2); j++) {
+            const sd = snaps[j].metadata.startDate;
+            const ed = snaps[j].metadata.endDate;
+            if (sd && ed && evDates.some(dt => dt >= sd && dt <= ed)) anchorEnd = j;
+          }
+          snaps = snaps.slice(Math.max(0, anchorEnd - 9), anchorEnd + 1);
+          usedRiderFallback = true;
+        } else {
+          snaps = tail10;
+        }
+      } else {
+        snaps = tail10;
+      }
     }
-    return snaps;
+    return { snaps, usedRiderFallback };
   }
 
-  function buildTrendLineSVGElement(r, metricKey, scope = null) {
-    const snaps = getTrendSnapshots(scope);
+  function buildTrendLineSVGElement(r, metricKey, scope = null, precomputedTrend = null) {
+    const snaps = (precomputedTrend || getTrendSnapshots(scope, r)).snaps;
 
     const metricCfg = {
       avgDailyCash: { label: "Cash Collection (NPR/d)", fmt: v => fmtNPR(v, 0), decimals: 0 },
