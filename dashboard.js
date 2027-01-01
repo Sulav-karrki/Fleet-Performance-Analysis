@@ -25,6 +25,7 @@
   const FUEL_LOGS_STORAGE_KEY = "fleetpulse_fuel_logs_v1";
   const FUEL_MAPPINGS_STORAGE_KEY = "fleetpulse_fuel_mappings_v1";
   const FUEL_PREFS_STORAGE_KEY = "fleetpulse_fuel_prefs_v1";
+  const GATE_NOTES_STORAGE_KEY = "fleetpulse_gate_notes_v1";
   const DAILY_ARCHIVE_ID = "__DAILY_ARCHIVE_ALL__";
   const IDB_NAME = "FleetPulseArchiveDB";
   const IDB_STORE = "daily_csvs";
@@ -44,9 +45,11 @@
     hasPhonesApi: false,
     hasWaSentApi: false,
     hasFuelApi: false,
+    hasGateNotesApi: false,
     serverConnected: false,
     fuelLogs: { files: [], entries: [], updatedAt: "" },
     fuelMappings: {},
+    gateNotes: {},
     costPrefs: {
       includeCash: true,
       includeBonus: true,
@@ -99,13 +102,15 @@
     sortKey: "cash",
     sortDir: "desc",
     timePrefs: {
-      filter: "all", // "all" | "flagged" | "clean" | "early" | "late"
+      filter: "all", // "all" | "flagged" | "clean" | "early" | "late" | "noted"
       vehicleFilter: "all", // "all" | "bike" | "scooter"
       sortKey: "outsideDiff",
       sortDir: "desc",
       dateMode: "report", // "report" | "custom"
       dateFrom: "",
-      dateTo: ""
+      dateTo: "",
+      editingNoteKey: null,
+      editingNoteDate: ""
     },
     waOutreach: {
       section: "below1800",
@@ -1355,11 +1360,29 @@
     }
   }
 
+  function phoneKeysMatch(a, b) {
+    if (!a || !b) return false;
+    if (a === b) return true;
+    const da = String(a).replace(/\D/g, "");
+    const db = String(b).replace(/\D/g, "");
+    return Boolean(da && db && da.slice(-10) && da.slice(-10) === db.slice(-10));
+  }
+
+  function findRecordByRider(storeObj, r) {
+    if (!storeObj || !r) return null;
+    if (r.phoneKey && storeObj[r.phoneKey]) return storeObj[r.phoneKey];
+    const rPhone10 = r.phoneKey ? String(r.phoneKey).replace(/\D/g, "").slice(-10) : "";
+    if (rPhone10 && storeObj[rPhone10]) return storeObj[rPhone10];
+    const match = Object.entries(storeObj).find(([k, rec]) => {
+      if (!rec) return false;
+      if (rPhone10 && phoneKeysMatch(rec.phoneKey || k, rPhone10)) return true;
+      return Boolean(r.nameKey && rec.nameKey && rec.nameKey === r.nameKey);
+    });
+    return match ? match[1] : null;
+  }
+
   function findSavedStatusRecord(r) {
-    if (!r) return null;
-    if (r.phoneKey && state.riderStatuses[r.phoneKey]) return state.riderStatuses[r.phoneKey];
-    const byName = Object.values(state.riderStatuses).find(rec => rec.nameKey && rec.nameKey === r.nameKey);
-    return byName || null;
+    return findRecordByRider(state.riderStatuses, r);
   }
 
   function getLocalTodayIso(dateObj = new Date()) {
@@ -7727,6 +7750,212 @@
   // =========================================================================
   // 11C. GATE & TIME ANALYSIS TAB (EXIT/ENTRY, HRS OUTSIDE VS WORKING HRS)
   // =========================================================================
+  function getRiderGateNoteKey(r) {
+    return r ? (r.phoneKey || r.nameKey || r.id) : "";
+  }
+
+  function findSavedGateNoteRecord(r) {
+    if (!r) return null;
+    const rec = findRecordByRider(state.gateNotes, r);
+    if (rec) return rec;
+    const k = getRiderGateNoteKey(r);
+    return k && state.gateNotes[k] ? state.gateNotes[k] : null;
+  }
+
+  function normalizeGateNoteRecord(rec, fallbackKey = "") {
+    if (!rec || typeof rec !== "object") return null;
+    const key = String(rec.key || fallbackKey || rec.phoneKey || rec.nameKey || "").trim();
+    if (!key) return null;
+    const dates = {};
+    if (rec.dates && typeof rec.dates === "object") {
+      Object.entries(rec.dates).forEach(([dk, ev]) => {
+        if (!ev || typeof ev !== "object") return;
+        const dKey = String(ev.date || dk || "").trim();
+        const noteTxt = String(ev.note || "").trim();
+        if (!dKey || !noteTxt) return;
+        dates[dKey] = {
+          date: dKey,
+          note: noteTxt,
+          updatedAt: ev.updatedAt || rec.updatedAt || ""
+        };
+      });
+    }
+    if (!Object.keys(dates).length) return null;
+    return {
+      key,
+      phoneKey: rec.phoneKey || "",
+      nameKey: rec.nameKey || "",
+      rider: rec.rider || "",
+      dates
+    };
+  }
+
+  function loadGateNotesFromStorage() {
+    try {
+      const raw = localStorage.getItem(GATE_NOTES_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object") return;
+      const normalized = {};
+      Object.entries(parsed).forEach(([k, rec]) => {
+        const norm = normalizeGateNoteRecord(rec, k);
+        if (norm) normalized[k] = norm;
+      });
+      state.gateNotes = normalized;
+    } catch {
+      // Ignore storage error
+    }
+  }
+
+  function saveGateNotesToStorage() {
+    try {
+      localStorage.setItem(GATE_NOTES_STORAGE_KEY, JSON.stringify(state.gateNotes));
+    } catch {
+      // Ignore storage error
+    }
+    if (state.hasGateNotesApi && window.location.protocol.startsWith("http")) {
+      fetch("/api/gate-notes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ gateNotes: state.gateNotes })
+      }).catch(() => {});
+    }
+  }
+
+  async function syncGateNotesWithServer() {
+    if (!window.location.protocol.startsWith("http")) return;
+    try {
+      const hResp = await fetch("/api/health", { cache: "no-store" });
+      if (!hResp.ok) return;
+      const health = await hResp.json();
+      state.hasGateNotesApi = Boolean(health?.hasGateNotesApi);
+      if (!state.hasGateNotesApi) return;
+
+      const resp = await fetch("/api/gate-notes", { cache: "no-store" });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      const srv = data?.gateNotes;
+      if (!srv || typeof srv !== "object") return;
+
+      const merged = {};
+      let changedServer = false;
+      Object.entries(srv).forEach(([k, rec]) => {
+        const norm = normalizeGateNoteRecord(rec, k);
+        if (norm) merged[k] = norm;
+      });
+      Object.entries(state.gateNotes).forEach(([k, locRec]) => {
+        const locNorm = normalizeGateNoteRecord(locRec, k);
+        if (!locNorm) return;
+        const srvNorm = merged[k];
+        if (!srvNorm) {
+          merged[k] = locNorm;
+          changedServer = true;
+        } else {
+          const combinedDates = { ...srvNorm.dates };
+          Object.entries(locNorm.dates).forEach(([dKey, locEv]) => {
+            const sEv = combinedDates[dKey];
+            if (!sEv || (locEv.updatedAt || "") > (sEv.updatedAt || "")) {
+              combinedDates[dKey] = locEv;
+              changedServer = true;
+            }
+          });
+          merged[k] = normalizeGateNoteRecord({
+            ...srvNorm,
+            ...locNorm,
+            dates: combinedDates
+          }, k);
+        }
+      });
+      state.gateNotes = merged;
+      try {
+        localStorage.setItem(GATE_NOTES_STORAGE_KEY, JSON.stringify(merged));
+      } catch {
+        // Ignore storage error
+      }
+      if (changedServer) saveGateNotesToStorage();
+    } catch {
+      // Offline / older server fallback
+    }
+  }
+
+  function getRiderGateAuditNotes(riderObj, fromIso = "", toIso = "") {
+    const rec = findSavedGateNoteRecord(riderObj);
+    const allGate = rec && rec.dates
+      ? Object.values(rec.dates)
+          .filter(ev => ev && ev.date && String(ev.note || "").trim())
+          .sort((a, b) => b.date.localeCompare(a.date))
+      : [];
+    const hasScope = Boolean(fromIso && toIso);
+    const inRangeGate = hasScope ? allGate.filter(ev => ev.date >= fromIso && ev.date <= toIso) : allGate;
+    const outsideGate = hasScope ? allGate.filter(ev => ev.date < fromIso || ev.date > toIso) : [];
+    const displayGate = inRangeGate.length ? inRangeGate : outsideGate.slice(0, 1);
+
+    const wfRec = findSavedStatusRecord(riderObj);
+    const allWf = getSavedStatusHistory(wfRec)
+      .filter(ev => String(ev.note || "").trim())
+      .sort((a, b) => (b.effectiveDate || "").localeCompare(a.effectiveDate || ""));
+    const inRangeWf = hasScope
+      ? allWf.filter(ev => ev.effectiveDate && ev.effectiveDate >= fromIso && ev.effectiveDate <= toIso)
+      : allWf;
+    const outsideWf = hasScope
+      ? allWf.filter(ev => !ev.effectiveDate || ev.effectiveDate < fromIso || ev.effectiveDate > toIso)
+      : [];
+    const displayWf = inRangeWf.length ? inRangeWf : outsideWf.slice(0, 1);
+
+    return {
+      record: rec,
+      allGate,
+      inRangeGate,
+      outsideGate,
+      displayGate,
+      isOutsideGate: !inRangeGate.length && outsideGate.length > 0,
+      allWf,
+      inRangeWf,
+      displayWf,
+      hasAnyNote: allGate.length > 0 || allWf.length > 0
+    };
+  }
+
+  function setRiderGateNote(riderObj, dateIso, noteText) {
+    if (!riderObj) return;
+    const key = getRiderGateNoteKey(riderObj);
+    const prev = findSavedGateNoteRecord(riderObj);
+    const finalDate = (dateIso && String(dateIso).trim()) || getLocalTodayIso();
+    const trimmed = String(noteText ?? "").trim();
+
+    if (prev && prev.key && prev.key !== key) {
+      delete state.gateNotes[prev.key];
+    }
+    const dates = { ...(prev?.dates || {}) };
+    if (!trimmed) {
+      delete dates[finalDate];
+    } else {
+      dates[finalDate] = {
+        date: finalDate,
+        note: trimmed,
+        updatedAt: new Date().toISOString()
+      };
+    }
+
+    if (!Object.keys(dates).length) {
+      delete state.gateNotes[key];
+    } else {
+      state.gateNotes[key] = {
+        key,
+        phoneKey: riderObj.phoneKey || prev?.phoneKey || "",
+        nameKey: riderObj.nameKey || prev?.nameKey || "",
+        rider: riderObj.rider || prev?.rider || "",
+        dates
+      };
+    }
+    saveGateNotesToStorage();
+  }
+
+  function deleteRiderGateNote(riderObj, dateIso) {
+    if (!riderObj || !dateIso) return;
+    setRiderGateNote(riderObj, dateIso, "");
+  }
+
   function computeTimeGateAnalysis(riders) {
     const telemetryPool = (riders || []).filter(r => r.hasTimeTelemetry);
     if (!telemetryPool.length) return null;
@@ -8042,18 +8271,22 @@
   }
 
   function exportTimeGateCSV(rows) {
+    const scope = state._lastTimeScope || { startDate: "", endDate: "" };
     const headers = [
       "Rider", "Vehicle Type", "Bike", "Active Days", "Gate Days",
       "Exit Time", "Entry Time", "Hrs Outside", "Working Hrs (Online)",
       "Diff (Outside - Working)", "Avg Hrs Outside/d", "Avg Diff/d",
       "Flagged Days", "Status Flag", "Cash (NPR)", "Avg Cash/Gate Day",
-      "Cash / Working Hr", "Cash / Outside Hr"
+      "Cash / Working Hr", "Cash / Outside Hr", "Gate Note(s)", "Workforce Note(s)"
     ];
     const lines = [headers.map(h => `"${h}"`).join(",")];
     rows.forEach(r => {
       const denom = r.gateDays > 0 ? r.gateDays : (r.activeDays > 0 ? r.activeDays : 0);
       const cashPerGateD = denom > 0 ? r.cash / denom : null;
       const flagTxt = r.isOutsideFlagged ? (r.onlineHours === 0 ? "Bike Out 0h Working" : "Flagged > +2h") : "Within 2h";
+      const notes = getRiderGateAuditNotes(r, scope.startDate, scope.endDate);
+      const gateNotesTxt = notes.displayGate.map(ev => `${ev.date}: ${ev.note}`).join(" | ");
+      const wfNotesTxt = notes.displayWf.map(ev => `${ev.effectiveDate || ""}: ${ev.note}`).join(" | ");
       const vals = [
         r.rider, r.vehicleType || "", r.bikeDisplay, r.activeDays, r.gateDays,
         r.exitTime || "", r.entryTime || "",
@@ -8065,7 +8298,9 @@
         r.flaggedOutsideDays || 0, flagTxt, r.cash.toFixed(0),
         cashPerGateD !== null ? cashPerGateD.toFixed(0) : "",
         r.cashPerHour > 0 ? r.cashPerHour.toFixed(1) : "",
-        r.outsideCashPerHour !== null ? r.outsideCashPerHour.toFixed(1) : ""
+        r.outsideCashPerHour !== null ? r.outsideCashPerHour.toFixed(1) : "",
+        gateNotesTxt,
+        wfNotesTxt
       ];
       lines.push(vals.map(v => `"${String(v).replace(/"/g, '""')}"`).join(","));
     });
@@ -8108,6 +8343,8 @@
       return {
         riders: reportRiders,
         periodLabel: state.metadata.period || "Loaded Period",
+        startDate: defFrom,
+        endDate: defTo,
         isCustom: false,
         noDataForRange: false
       };
@@ -8154,6 +8391,8 @@
       return {
         riders: filtered,
         periodLabel: `${periodText} · ${spanInfo}`,
+        startDate: from,
+        endDate: to,
         isCustom: true,
         noDataForRange: false
       };
@@ -8169,6 +8408,8 @@
       return {
         riders: filtered,
         periodLabel: exactSnap.metadata.period || periodText,
+        startDate: from,
+        endDate: to,
         isCustom: true,
         noDataForRange: false
       };
@@ -8185,6 +8426,8 @@
       return {
         riders: filtered,
         periodLabel: periodText,
+        startDate: from,
+        endDate: to,
         isCustom: true,
         noDataForRange: false
       };
@@ -8197,6 +8440,8 @@
     return {
       riders: [],
       periodLabel: periodText,
+      startDate: from,
+      endDate: to,
       isCustom: true,
       noDataForRange: true
     };
@@ -8210,6 +8455,7 @@
 
     const timeScope = resolveTimeTabScope(riders);
     state._lastTimePeriodLabel = timeScope.periodLabel;
+    state._lastTimeScope = { startDate: timeScope.startDate || "", endDate: timeScope.endDate || "" };
 
     if (timeScope.noDataForRange) {
       if (badgeEl) badgeEl.textContent = "0";
@@ -8278,6 +8524,11 @@
       bannerEl.textContent = `Showing ${data.gateRiders.length} riders with working hours > 0 for ${timeScope.periodLabel}${ignNote} · ${data.flaggedRiders.length} flagged (> +2.0 hrs outside vs. working hours).`;
     }
 
+    const scopeFrom = timeScope.startDate || "";
+    const scopeTo = timeScope.endDate || "";
+    const defaultNoteDate = scopeTo || scopeFrom || getLocalTodayIso();
+    const notedRidersCount = data.gateRiders.filter(r => getRiderGateAuditNotes(r, scopeFrom, scopeTo).hasAnyNote).length;
+
     if (state.timePrefs.filter === "zeroOnline") state.timePrefs.filter = "all";
     let tablePool = [...data.gateRiders];
     if (state.timePrefs.vehicleFilter !== "all") {
@@ -8287,6 +8538,7 @@
     else if (state.timePrefs.filter === "clean") tablePool = tablePool.filter(r => !r.isOutsideFlagged);
     else if (state.timePrefs.filter === "early") tablePool = tablePool.filter(r => r.exitMinutes !== null && r.exitMinutes < 480);
     else if (state.timePrefs.filter === "late") tablePool = tablePool.filter(r => r.exitMinutes !== null && r.exitMinutes >= 600);
+    else if (state.timePrefs.filter === "noted") tablePool = tablePool.filter(r => getRiderGateAuditNotes(r, scopeFrom, scopeTo).hasAnyNote);
 
     const getAvgCashPerGate = r => {
       const d = r.gateDays > 0 ? r.gateDays : (r.activeDays > 0 ? r.activeDays : 0);
@@ -8458,6 +8710,7 @@
             <button class="chip ${state.timePrefs.filter === "clean" ? "active" : ""}" data-time-filter="clean" type="button">Clean &le; +2h (${data.gateRiders.length - data.flaggedRiders.length})</button>
             <button class="chip ${state.timePrefs.filter === "early" ? "active" : ""}" data-time-filter="early" type="button">Exit &lt; 8 AM</button>
             <button class="chip ${state.timePrefs.filter === "late" ? "active" : ""}" data-time-filter="late" type="button">Exit &ge; 10 AM</button>
+            <button class="chip ${state.timePrefs.filter === "noted" ? "active" : ""}" data-time-filter="noted" type="button">With Note (${notedRidersCount})</button>
           </div>
         </div>
         ${data.hasVehicleTypes ? `
@@ -8468,7 +8721,7 @@
             <button class="chip ${state.timePrefs.vehicleFilter === "scooter" ? "active" : ""}" data-time-vfilter="scooter" type="button">Scooter</button>
           </div>
         ` : ""}
-        <div class="table-scroll">
+        <div class="table-scroll" id="time-audit-table-scroll">
           <table>
             <thead>
               <tr>
@@ -8479,6 +8732,7 @@
                   </th>
                 `).join("")}
                 <th>Flag</th>
+                <th>Gate &amp; Audit Note</th>
               </tr>
             </thead>
             <tbody>
@@ -8488,6 +8742,45 @@
                 const flagBadge = row.isOutsideFlagged
                   ? `<span class="pill pill-bad">Flagged (&gt; +2h)</span>`
                   : `<span class="pill pill-ok">Clean</span>`;
+                const rowKey = getRiderGateNoteKey(row);
+                const auditNotes = getRiderGateAuditNotes(row, scopeFrom, scopeTo);
+                const isEditingNote = state.timePrefs.editingNoteKey === rowKey;
+                let noteCellHtml = "";
+                if (isEditingNote) {
+                  const editDate = state.timePrefs.editingNoteDate || auditNotes.displayGate[0]?.date || defaultNoteDate;
+                  const existingTxt = auditNotes.record?.dates?.[editDate]?.note || "";
+                  noteCellHtml = `
+                    <div class="gate-note-editor no-print">
+                      <input type="date" data-gate-note-date value="${escHtml(editDate)}" title="Date for this Gate & Time note" />
+                      <input type="text" data-gate-note-input data-initial-note="${escHtml(existingTxt)}" value="${escHtml(existingTxt)}" placeholder="Gate note (e.g. workshop, rain, errand)..." />
+                      <div class="gate-note-edit-actions">
+                        <button type="button" class="btn btn-primary btn-xs" data-save-gate-note="${escHtml(rowKey)}">Save</button>
+                        <button type="button" class="btn btn-ghost btn-xs" data-cancel-gate-note>Cancel</button>
+                      </div>
+                    </div>
+                  `;
+                } else {
+                  const gateBadgesHtml = auditNotes.displayGate.map(ev => `
+                    <div class="gate-note-item ${auditNotes.isOutsideGate ? "is-outside" : ""}" title="${auditNotes.isOutsideGate ? "Saved outside selected range · " : ""}Gate Note (${escHtml(ev.date)})">
+                      <span class="gate-note-date">${escHtml(ev.date.slice(5))}:</span>
+                      <span class="gate-note-text">${escHtml(ev.note)}</span>
+                      <button type="button" class="gate-note-del no-print" data-del-gate-note="${escHtml(rowKey)}" data-del-gate-date="${escHtml(ev.date)}" title="Delete note for ${escHtml(ev.date)}">&times;</button>
+                    </div>
+                  `).join("");
+                  const wfBadgesHtml = auditNotes.displayWf.map(ev => `
+                    <div class="gate-wf-badge" title="Workforce Status Note from Individual Scorecard (${escHtml(ev.effectiveDate || "")})">
+                      <strong>WF${ev.effectiveDate ? ` ${escHtml(ev.effectiveDate.slice(5))}` : ""}:</strong> ${escHtml(ev.note)}
+                    </div>
+                  `).join("");
+                  const hasBtnLabel = auditNotes.displayGate.length ? "Edit Note" : "+ Add Note";
+                  noteCellHtml = `
+                    <div class="gate-note-display">
+                      ${gateBadgesHtml ? `<div class="gate-note-list">${gateBadgesHtml}</div>` : ""}
+                      ${wfBadgesHtml}
+                      <button type="button" class="btn btn-secondary btn-xs gate-note-btn no-print" data-edit-gate-note="${escHtml(rowKey)}" data-default-date="${escHtml(auditNotes.displayGate[0]?.date || defaultNoteDate)}">${hasBtnLabel}</button>
+                    </div>
+                  `;
+                }
                 return `
                   <tr class="clickable-row" data-time-open-rider="${escHtml(row.id)}">
                     <td style="color:#64748b">${idx + 1}</td>
@@ -8505,14 +8798,25 @@
                     <td class="num">${row.cashPerHour > 0 ? fmtNPR(row.cashPerHour, 0) : "—"}</td>
                     <td class="num">${row.outsideCashPerHour !== null ? fmtNPR(row.outsideCashPerHour, 0) : "—"}</td>
                     <td>${flagBadge}</td>
+                    <td class="gate-note-cell">${noteCellHtml}</td>
                   </tr>
                 `;
-              }).join("") : `<tr><td colspan="15" style="text-align:center;padding:20px;color:#64748b">No riders match this filter.</td></tr>`}
+              }).join("") : `<tr><td colspan="16" style="text-align:center;padding:20px;color:#64748b">No riders match this filter.</td></tr>`}
             </tbody>
           </table>
         </div>
       </section>
     `;
+
+    const tblScrollEl = document.getElementById("time-audit-table-scroll");
+    if (tblScrollEl && state._timeTableScrollLeft) {
+      tblScrollEl.scrollLeft = state._timeTableScrollLeft;
+    }
+    const saveScrollPos = () => {
+      state._timeTableScrollLeft = tblScrollEl ? tblScrollEl.scrollLeft : 0;
+    };
+
+    const rowByKey = new Map(tablePool.map(row => [getRiderGateNoteKey(row), row]));
 
     const exitWrap = document.getElementById("chart-time-exit-cash");
     if (exitWrap) {
@@ -8547,8 +8851,88 @@
         renderTimeTab(state.filteredRiders);
       });
     });
+    bodyEl.querySelectorAll("[data-edit-gate-note]").forEach(btn => {
+      btn.addEventListener("click", e => {
+        e.stopPropagation();
+        saveScrollPos();
+        state.timePrefs.editingNoteKey = btn.dataset.editGateNote;
+        state.timePrefs.editingNoteDate = btn.dataset.defaultDate || defaultNoteDate;
+        renderTimeTab(state.filteredRiders);
+      });
+    });
+    bodyEl.querySelectorAll("[data-cancel-gate-note]").forEach(btn => {
+      btn.addEventListener("click", e => {
+        e.stopPropagation();
+        saveScrollPos();
+        state.timePrefs.editingNoteKey = null;
+        state.timePrefs.editingNoteDate = "";
+        renderTimeTab(state.filteredRiders);
+      });
+    });
+    const saveEditorNote = key => {
+      const targetRow = rowByKey.get(key);
+      if (!targetRow) return;
+      const dateVal = bodyEl.querySelector("[data-gate-note-date]")?.value || defaultNoteDate;
+      const noteVal = bodyEl.querySelector("[data-gate-note-input]")?.value || "";
+      saveScrollPos();
+      setRiderGateNote(targetRow, dateVal, noteVal);
+      state.timePrefs.editingNoteKey = null;
+      state.timePrefs.editingNoteDate = "";
+      renderTimeTab(state.filteredRiders);
+    };
+    bodyEl.querySelectorAll("[data-save-gate-note]").forEach(btn => {
+      btn.addEventListener("click", e => {
+        e.stopPropagation();
+        saveEditorNote(btn.dataset.saveGateNote);
+      });
+    });
+    const activeDateInput = bodyEl.querySelector("[data-gate-note-date]");
+    const activeNoteInput = bodyEl.querySelector("[data-gate-note-input]");
+    if (activeDateInput && activeNoteInput && state.timePrefs.editingNoteKey) {
+      activeDateInput.addEventListener("change", () => {
+        const pickedDate = activeDateInput.value || defaultNoteDate;
+        state.timePrefs.editingNoteDate = pickedDate;
+        const targetRow = rowByKey.get(state.timePrefs.editingNoteKey);
+        const prevInit = activeNoteInput.dataset.initialNote ?? "";
+        if (targetRow && activeNoteInput.value === prevInit) {
+          const rec = findSavedGateNoteRecord(targetRow);
+          const nextTxt = rec?.dates?.[pickedDate]?.note || "";
+          activeNoteInput.value = nextTxt;
+          activeNoteInput.dataset.initialNote = nextTxt;
+        }
+      });
+    }
+    if (activeNoteInput && state.timePrefs.editingNoteKey) {
+      activeNoteInput.focus();
+      activeNoteInput.setSelectionRange(activeNoteInput.value.length, activeNoteInput.value.length);
+      activeNoteInput.addEventListener("keydown", e => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          saveEditorNote(state.timePrefs.editingNoteKey);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          saveScrollPos();
+          state.timePrefs.editingNoteKey = null;
+          state.timePrefs.editingNoteDate = "";
+          renderTimeTab(state.filteredRiders);
+        }
+      });
+    }
+    bodyEl.querySelectorAll("[data-del-gate-note]").forEach(btn => {
+      btn.addEventListener("click", e => {
+        e.stopPropagation();
+        saveScrollPos();
+        const targetRow = rowByKey.get(btn.dataset.delGateNote);
+        if (targetRow) deleteRiderGateNote(targetRow, btn.dataset.delGateDate);
+        renderTimeTab(state.filteredRiders);
+      });
+    });
+
     bodyEl.querySelectorAll("[data-time-open-rider]").forEach(tr => {
-      tr.addEventListener("click", () => openRiderProfile(tr.dataset.timeOpenRider));
+      tr.addEventListener("click", e => {
+        if (e.target.closest("td.gate-note-cell, button, input, label, a")) return;
+        openRiderProfile(tr.dataset.timeOpenRider);
+      });
     });
   }
 
@@ -9704,6 +10088,8 @@
     // Gate & Time dedicated date range picker controls
     document.querySelectorAll("[data-time-range]").forEach(btn => {
       btn.addEventListener("click", () => {
+        state.timePrefs.editingNoteKey = null;
+        state.timePrefs.editingNoteDate = "";
         const val = btn.dataset.timeRange;
         if (val === "report") {
           state.timePrefs.dateMode = "report";
@@ -9724,6 +10110,8 @@
       });
     });
     const applyTimeRange = () => {
+      state.timePrefs.editingNoteKey = null;
+      state.timePrefs.editingNoteDate = "";
       const fromVal = document.getElementById("time-date-from")?.value || "";
       const toVal = document.getElementById("time-date-to")?.value || fromVal;
       if (!fromVal && !toVal) {
@@ -9743,6 +10131,8 @@
       if (e.key === "Enter") { e.preventDefault(); applyTimeRange(); }
     });
     document.getElementById("btn-reset-time-date")?.addEventListener("click", () => {
+      state.timePrefs.editingNoteKey = null;
+      state.timePrefs.editingNoteDate = "";
       state.timePrefs.dateMode = "report";
       renderTimeTab(state.filteredRiders);
     });
@@ -9936,9 +10326,10 @@
     loadSavedWaPhones();
     loadWaSentLog();
     loadFuelDataFromStorage();
+    loadGateNotesFromStorage();
     bindEvents();
     loadDefaultSnapshots();
-    await Promise.all([syncStatusesWithServer(), syncWaPhonesWithServer(), syncWaSentWithServer(), syncFuelWithServer(), loadArchiveFromServer()]);
+    await Promise.all([syncStatusesWithServer(), syncWaPhonesWithServer(), syncWaSentWithServer(), syncFuelWithServer(), syncGateNotesWithServer(), loadArchiveFromServer()]);
     const dailySnaps = getDailySnapshots();
     if (dailySnaps.length >= 2) {
       selectPrimarySnapshot(DAILY_ARCHIVE_ID, false);

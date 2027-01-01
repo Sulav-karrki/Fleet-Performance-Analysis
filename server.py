@@ -30,6 +30,7 @@ PHONES_FILE = BASE_DIR / "rider_phones.json"
 WA_SENT_FILE = BASE_DIR / "wa_sent_log.json"
 FUEL_LOGS_FILE = BASE_DIR / "fuel_logs.json"
 FUEL_MAPPINGS_FILE = BASE_DIR / "fuel_mappings.json"
+GATE_NOTES_FILE = BASE_DIR / "gate_notes.json"
 
 PERIOD_RE = re.compile(r"(\d{4}-\d{2}-\d{2})\s+to\s+(\d{4}-\d{2}-\d{2})")
 DAYS_RE = re.compile(r"\((\d+)\s+days?\)", re.IGNORECASE)
@@ -318,6 +319,7 @@ class FleetPulseHandler(SimpleHTTPRequestHandler):
                 "hasPhonesApi": True,
                 "hasWaSentApi": True,
                 "hasFuelApi": True,
+                "hasGateNotesApi": True,
             })
 
         if parsed.path == "/api/daily-csvs":
@@ -341,6 +343,9 @@ class FleetPulseHandler(SimpleHTTPRequestHandler):
                 "fuelLogs": self._read_json_dict(FUEL_LOGS_FILE),
                 "fuelMappings": self._read_json_dict(FUEL_MAPPINGS_FILE),
             })
+
+        if parsed.path == "/api/gate-notes":
+            return self._send_json({"gateNotes": self._read_json_dict(GATE_NOTES_FILE)})
 
         return super().do_GET()
 
@@ -446,6 +451,9 @@ class FleetPulseHandler(SimpleHTTPRequestHandler):
 
         if parsed.path == "/api/fuel-mappings":
             return self._write_json_dict(FUEL_MAPPINGS_FILE, "fuelMappings")
+
+        if parsed.path == "/api/gate-notes":
+            return self._write_json_dict(GATE_NOTES_FILE, "gateNotes")
 
         return self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
 

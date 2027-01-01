@@ -6,6 +6,7 @@ rider_phones.json
 wa_sent_log.json
 fuel_logs.json
 fuel_mappings.json
+gate_notes.json
 __pycache__/
 *.py[cod]
 .venv/
