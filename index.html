@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>FleetPulse — Weekly Rider Scorecard Dashboard</title>
-  <link rel="stylesheet" href="styles.css?v=20261211b" />
+  <link rel="stylesheet" href="styles.css?v=20261213f" />
 </head>
 <body>
   <!-- Global Drag & Drop Overlay -->
@@ -97,6 +97,12 @@
         </button>
         <button class="tab-btn" data-tab="explorer" role="tab" aria-selected="false">
           Full Data Explorer
+        </button>
+        <button class="tab-btn" data-tab="cost" role="tab" aria-selected="false">
+          Cost &amp; Revenue <span id="tab-badge-cost" class="tab-badge">0</span>
+        </button>
+        <button class="tab-btn" data-tab="time" role="tab" aria-selected="false">
+          Gate &amp; Time <span id="tab-badge-time" class="tab-badge">0</span>
         </button>
       </nav>
 
@@ -363,6 +369,24 @@
           </div>
         </div>
 
+        <div class="rider-avg-row">
+          <div class="rider-avg-controls">
+            <span class="quick-label">Take Average Of:</span>
+            <div class="chip-tabs" id="rider-avg-presets">
+              <button class="chip active" data-rider-avg-preset="all" type="button">All Period</button>
+              <button class="chip" data-rider-avg-preset="1" type="button">1 Day</button>
+              <button class="chip" data-rider-avg-preset="2" type="button">2 Days</button>
+              <button class="chip" data-rider-avg-preset="3" type="button">3 Days</button>
+              <button class="chip" data-rider-avg-preset="4" type="button">4 Days</button>
+            </div>
+            <div class="rider-avg-custom">
+              <input id="rider-avg-days-input" type="number" min="1" max="90" step="1" placeholder="Days (e.g. 4)" title="Enter number of latest days (1, 2, 3, 4...) to recalculate this tab" />
+              <button id="btn-apply-rider-avg" class="btn btn-primary btn-xs" type="button">Take Average</button>
+            </div>
+          </div>
+          <span id="rider-avg-scope-pill" class="pill pill-info">All Loaded Period</span>
+        </div>
+
         <div class="rider-toolbar-main">
           <div class="rider-select-wrap">
             <label for="rider-select">Select Rider for 1-on-1 Review (<span id="rider-filtered-count">0</span> in view)</label>
@@ -416,7 +440,7 @@
               <span>Hide NPR 0</span>
             </label>
             <button id="btn-toggle-wa-phone-editor" class="btn btn-secondary btn-xs" type="button" title="Show or hide custom WhatsApp phone number entry">Custom Numbers</button>
-            <button id="btn-clear-wa-sent" class="btn btn-ghost btn-xs hidden" type="button" title="Clear sent today badges">Clear Sent Badges</button>
+            <button id="btn-clear-wa-sent" class="btn btn-ghost btn-xs hidden" type="button" title="Clear today's Message Sent badges (preserves past dates)">Clear Today's Sent</button>
             <button id="btn-toggle-wa-panel" class="btn btn-secondary btn-xs" type="button">Collapse</button>
           </div>
         </div>
@@ -547,13 +571,74 @@
         <div id="explorer-table-wrap" class="table-scroll"></div>
       </section>
     </section>
+
+    <!-- ==================== VIEW 5: COST & REVENUE ANALYSIS ==================== -->
+    <section id="view-cost" class="view-section" aria-labelledby="cost-heading">
+      <div class="section-intro">
+        <div>
+          <h2 id="cost-heading">Petrol Cost &amp; Revenue Analysis</h2>
+          <p id="cost-date-banner" class="muted-note">Upload your Fuel Log workbook (.xlsx) or CSV to analyze petrol expenses, per-rider net revenue, vehicle mileage, and name matching.</p>
+        </div>
+        <div class="cost-header-actions no-print">
+          <label class="btn btn-primary" for="fuel-file-input" title="Upload Fuel Log workbook (.xlsx) or CSV export">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            Upload Fuel Log (.xlsx / .csv)
+          </label>
+          <input id="fuel-file-input" type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="sr-only" />
+          <button id="btn-export-cost-csv" class="btn btn-secondary hidden" type="button">Export Cost–Revenue CSV</button>
+          <button id="btn-clear-fuel-log" class="btn btn-ghost hidden" type="button" style="color:#dc2626">Clear Fuel Log</button>
+        </div>
+      </div>
+
+      <section class="card panel cost-toolbar-card no-print">
+        <div class="cost-toolbar-row">
+          <div class="cost-control-group">
+            <span class="quick-label">Net Revenue Basis:</span>
+            <label class="toggle-check cost-rev-toggle" title="Include Cash collection (NPR) in revenue when calculating Net Revenue">
+              <input id="cost-include-cash" type="checkbox" checked />
+              <span>Include Cash</span>
+            </label>
+            <label class="toggle-check cost-rev-toggle" title="Include Bonus (NPR) in revenue when calculating Net Revenue">
+              <input id="cost-include-bonus" type="checkbox" checked />
+              <span>Include Bonus</span>
+            </label>
+            <span id="cost-formula-pill" class="pill pill-info">Net Revenue = (Cash + Bonus) − Petrol Cost</span>
+          </div>
+          <div class="cost-control-group">
+            <span class="quick-label">Fuel Date Scope:</span>
+            <div class="avg-mode-toggle" id="cost-date-scope-tabs" title="Filter fuel tickets to active CSV dates or include all loaded fuel log entries">
+              <button class="seg-btn active" data-cost-scope="match" type="button">Match Report Dates</button>
+              <button class="seg-btn" data-cost-scope="all" type="button">All Fuel Dates</button>
+            </div>
+            <span id="cost-meta-pill" class="pill pill-neutral">No Fuel Log Loaded</span>
+          </div>
+        </div>
+      </section>
+
+      <div id="cost-content-body"></div>
+    </section>
+
+    <!-- ==================== VIEW 6: GATE & TIME ANALYSIS ==================== -->
+    <section id="view-time" class="view-section" aria-labelledby="time-heading">
+      <div class="section-intro">
+        <div>
+          <h2 id="time-heading">Exit / Entry Time, Hours Outside vs. Working Hours &amp; Cash Analysis</h2>
+          <p id="time-date-banner" class="muted-note">Analyzes gate Exit Time, Entry Time, Hours Outside vs. Yango Working Hours (flags riders where Hrs Outside exceeds Working Hours by &gt; 2 hrs), and impact on daily cash collection.</p>
+        </div>
+        <div class="cost-header-actions no-print">
+          <button id="btn-export-time-csv" class="btn btn-secondary hidden" type="button">Export Time &amp; Gate CSV</button>
+        </div>
+      </div>
+
+      <div id="time-content-body"></div>
+    </section>
   </main>
 
   <footer class="footer no-print">
-    <span>FleetPulse Weekly Scorecard · Works 100% locally in your browser · Drop any future <code>rider-scorecard.csv</code> to auto-update</span>
+    <span>FleetPulse Weekly Scorecard · Works 100% locally in your browser · Drop any future <code>rider-scorecard.csv</code> or Fuel Log <code>.xlsx/.csv</code> to auto-update</span>
   </footer>
 
   <script src="default-data.js?v=20261211b"></script>
-  <script src="dashboard.js?v=20261211b"></script>
+  <script src="dashboard.js?v=20261213f"></script>
 </body>
 </html>

@@ -1,16 +1,22 @@
 """
 FleetPulse Local Server & Daily CSV Archive Manager
 Serves static dashboard files from the application directory and persists uploaded daily
-rider-scorecard CSVs in daily_csvs/ (plus range CSVs and rider_statuses.json).
+rider-scorecard CSVs in daily_csvs/ (plus range CSVs, rider_statuses.json, rider_phones.json, and wa_sent_log.json).
 Zero external dependencies (Python standard library only).
 """
 
+import base64
+import csv
+import datetime
+import io
 import json
 import os
 import re
 import socket
 import sys
 import threading
+import xml.etree.ElementTree as ET
+import zipfile
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -21,6 +27,9 @@ DAILY_DIR = BASE_DIR / "daily_csvs"
 RANGE_DIR = BASE_DIR / "range_csvs"
 STATUS_FILE = BASE_DIR / "rider_statuses.json"
 PHONES_FILE = BASE_DIR / "rider_phones.json"
+WA_SENT_FILE = BASE_DIR / "wa_sent_log.json"
+FUEL_LOGS_FILE = BASE_DIR / "fuel_logs.json"
+FUEL_MAPPINGS_FILE = BASE_DIR / "fuel_mappings.json"
 
 PERIOD_RE = re.compile(r"(\d{4}-\d{2}-\d{2})\s+to\s+(\d{4}-\d{2}-\d{2})")
 DAYS_RE = re.compile(r"\((\d+)\s+days?\)", re.IGNORECASE)
@@ -87,6 +96,129 @@ def list_csv_folder(folder: Path):
     return items
 
 
+def _xlsx_col_to_idx(cell_ref: str) -> int:
+    letters = "".join(ch for ch in cell_ref if ch.isalpha()).upper()
+    idx = 0
+    for ch in letters:
+        idx = idx * 26 + (ord(ch) - ord("A") + 1)
+    return max(0, idx - 1)
+
+
+def _xlsx_serial_to_iso(val_str: str) -> str:
+    try:
+        num = float(val_str)
+    except Exception:
+        return val_str
+    if 20000 <= num <= 100000:
+        dt = datetime.datetime(1899, 12, 30) + datetime.timedelta(days=int(round(num)))
+        return dt.strftime("%Y-%m-%d")
+    return val_str
+
+
+def _read_xlsx_sheet_rows(zf: zipfile.ZipFile, sheet_path: str, shared_strings: list) -> list:
+    root = ET.fromstring(zf.read(sheet_path))
+    ns = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    rows_out = []
+    date_col_idx = None
+
+    for row_el in root.findall(".//s:sheetData/s:row", ns):
+        cells = {}
+        max_col = -1
+        for c_el in row_el.findall("s:c", ns):
+            ref = c_el.attrib.get("r", "")
+            c_idx = _xlsx_col_to_idx(ref) if ref else (max_col + 1)
+            max_col = max(max_col, c_idx)
+            c_type = c_el.attrib.get("t", "")
+            val = ""
+            if c_type == "s":
+                v_el = c_el.find("s:v", ns)
+                if v_el is not None and v_el.text is not None:
+                    s_idx = int(v_el.text)
+                    val = shared_strings[s_idx] if 0 <= s_idx < len(shared_strings) else ""
+            elif c_type == "inlineStr":
+                is_el = c_el.find("s:is", ns)
+                if is_el is not None:
+                    val = "".join(t.text or "" for t in is_el.findall(".//s:t", ns))
+            elif c_type == "e":
+                val = ""
+            else:
+                v_el = c_el.find("s:v", ns)
+                if v_el is not None and v_el.text is not None:
+                    val = v_el.text
+                    if date_col_idx is not None and c_idx == date_col_idx and c_type in ("", "n"):
+                        val = _xlsx_serial_to_iso(val)
+            cells[c_idx] = val.strip()
+
+        if max_col < 0:
+            continue
+        dense = [cells.get(i, "") for i in range(max_col + 1)]
+        if any(cell != "" for cell in dense):
+            if date_col_idx is None and sum(1 for c in dense if c) >= 3:
+                for i, h in enumerate(dense):
+                    hl = h.lower()
+                    if hl == "date" or hl.startswith("date ") or hl.startswith("date("):
+                        date_col_idx = i
+                        break
+            rows_out.append(dense)
+    return rows_out
+
+
+def parse_xlsx_fuel_workbook(xlsx_bytes: bytes):
+    with zipfile.ZipFile(io.BytesIO(xlsx_bytes)) as zf:
+        names = set(zf.namelist())
+        shared_strings = []
+        if "xl/sharedStrings.xml" in names:
+            ss_root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+            ns_ss = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+            for si in ss_root.findall("s:si", ns_ss):
+                shared_strings.append("".join(t.text or "" for t in si.findall(".//s:t", ns_ss)))
+
+        rels = {}
+        if "xl/_rels/workbook.xml.rels" in names:
+            rel_root = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+            for rel in rel_root:
+                rid = rel.attrib.get("Id", "")
+                target = rel.attrib.get("Target", "").lstrip("/")
+                if not target.startswith("xl/"):
+                    target = f"xl/{target}"
+                rels[rid] = target
+
+        sheets = []
+        if "xl/workbook.xml" in names:
+            wb_root = ET.fromstring(zf.read("xl/workbook.xml"))
+            ns_wb = {
+                "s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
+                "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+            }
+            for sh in wb_root.findall(".//s:sheets/s:sheet", ns_wb):
+                name = sh.attrib.get("name", "")
+                rid = sh.attrib.get(f"{{{ns_wb['r']}}}id", "")
+                target = rels.get(rid, "")
+                if target in names:
+                    sheets.append((name, target))
+
+        if not sheets:
+            sheets = [(p, p) for p in sorted(names) if p.startswith("xl/worksheets/sheet") and p.endswith(".xml")]
+
+        # Prefer explicit "Fuel Log" sheet; else pick first sheet with fuel headers
+        ordered = sorted(
+            sheets,
+            key=lambda item: (
+                0 if item[0].strip().lower() == "fuel log" else 1 if "fuel" in item[0].lower() else 2
+            ),
+        )
+        for sheet_name, sheet_path in ordered:
+            rows = _read_xlsx_sheet_rows(zf, sheet_path, shared_strings)
+            for row in rows[:10]:
+                joined = " ".join(row).lower()
+                if ("driver" in joined or "rider" in joined) and ("petrol" in joined or "amount" in joined or "ticket" in joined):
+                    return {"sheetName": sheet_name, "rows": rows}
+        if ordered:
+            sheet_name, sheet_path = ordered[0]
+            return {"sheetName": sheet_name, "rows": _read_xlsx_sheet_rows(zf, sheet_path, shared_strings)}
+        raise ValueError("No worksheet found inside .xlsx workbook")
+
+
 class FleetPulseHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(BASE_DIR), **kwargs)
@@ -117,6 +249,26 @@ class FleetPulseHandler(SimpleHTTPRequestHandler):
         raw = self.rfile.read(length)
         return json.loads(raw.decode("utf-8"))
 
+    def _read_json_dict(self, path: Path):
+        if path.exists():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                return data if isinstance(data, dict) else {}
+            except Exception:
+                return {}
+        return {}
+
+    def _write_json_dict(self, path: Path, key: str):
+        try:
+            body = self._read_json_body()
+            payload = body.get(key, {})
+            if not isinstance(payload, dict):
+                raise ValueError(f"{key} must be an object")
+            path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            return self._send_json({"ok": True})
+        except Exception as exc:
+            return self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+
     def do_GET(self):
         parsed = urlparse(self.path)
         if parsed.path == "/api/health":
@@ -127,6 +279,8 @@ class FleetPulseHandler(SimpleHTTPRequestHandler):
                 "dailyCount": len(list(DAILY_DIR.glob("*.csv"))),
                 "rangeCount": len(list(RANGE_DIR.glob("*.csv"))),
                 "hasPhonesApi": True,
+                "hasWaSentApi": True,
+                "hasFuelApi": True,
             })
 
         if parsed.path == "/api/daily-csvs":
@@ -137,24 +291,19 @@ class FleetPulseHandler(SimpleHTTPRequestHandler):
             })
 
         if parsed.path == "/api/statuses":
-            if STATUS_FILE.exists():
-                try:
-                    data = json.loads(STATUS_FILE.read_text(encoding="utf-8"))
-                except Exception:
-                    data = {}
-            else:
-                data = {}
-            return self._send_json({"statuses": data})
+            return self._send_json({"statuses": self._read_json_dict(STATUS_FILE)})
 
         if parsed.path == "/api/phones":
-            if PHONES_FILE.exists():
-                try:
-                    data = json.loads(PHONES_FILE.read_text(encoding="utf-8"))
-                except Exception:
-                    data = {}
-            else:
-                data = {}
-            return self._send_json({"phones": data})
+            return self._send_json({"phones": self._read_json_dict(PHONES_FILE)})
+
+        if parsed.path == "/api/wa-sent":
+            return self._send_json({"sentLog": self._read_json_dict(WA_SENT_FILE)})
+
+        if parsed.path == "/api/fuel-log":
+            return self._send_json({
+                "fuelLogs": self._read_json_dict(FUEL_LOGS_FILE),
+                "fuelMappings": self._read_json_dict(FUEL_MAPPINGS_FILE),
+            })
 
         return super().do_GET()
 
@@ -211,26 +360,31 @@ class FleetPulseHandler(SimpleHTTPRequestHandler):
                 return self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
 
         if parsed.path == "/api/statuses":
+            return self._write_json_dict(STATUS_FILE, "statuses")
+
+        if parsed.path == "/api/phones":
+            return self._write_json_dict(PHONES_FILE, "phones")
+
+        if parsed.path == "/api/wa-sent":
+            return self._write_json_dict(WA_SENT_FILE, "sentLog")
+
+        if parsed.path == "/api/fuel-parse-xlsx":
             try:
                 body = self._read_json_body()
-                statuses = body.get("statuses", {})
-                if not isinstance(statuses, dict):
-                    raise ValueError("statuses must be an object")
-                STATUS_FILE.write_text(json.dumps(statuses, indent=2), encoding="utf-8")
-                return self._send_json({"ok": True})
+                b64 = str(body.get("contentBase64", ""))
+                if not b64:
+                    raise ValueError("Missing contentBase64")
+                raw_bytes = base64.b64decode(b64)
+                parsed_sheet = parse_xlsx_fuel_workbook(raw_bytes)
+                return self._send_json({"ok": True, **parsed_sheet})
             except Exception as exc:
                 return self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
 
-        if parsed.path == "/api/phones":
-            try:
-                body = self._read_json_body()
-                phones = body.get("phones", {})
-                if not isinstance(phones, dict):
-                    raise ValueError("phones must be an object")
-                PHONES_FILE.write_text(json.dumps(phones, indent=2), encoding="utf-8")
-                return self._send_json({"ok": True})
-            except Exception as exc:
-                return self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+        if parsed.path == "/api/fuel-log":
+            return self._write_json_dict(FUEL_LOGS_FILE, "fuelLogs")
+
+        if parsed.path == "/api/fuel-mappings":
+            return self._write_json_dict(FUEL_MAPPINGS_FILE, "fuelMappings")
 
         return self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
 
@@ -249,6 +403,10 @@ class FleetPulseHandler(SimpleHTTPRequestHandler):
                 "dailyFiles": list_csv_folder(DAILY_DIR),
                 "rangeFiles": list_csv_folder(RANGE_DIR),
             })
+        if parsed.path == "/api/fuel-log":
+            if FUEL_LOGS_FILE.exists() and FUEL_LOGS_FILE.is_file():
+                FUEL_LOGS_FILE.unlink()
+            return self._send_json({"ok": True})
         return self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
 
 

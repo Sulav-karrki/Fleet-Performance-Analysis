@@ -22,6 +22,9 @@
   const STATUS_STORAGE_KEY = "fleetpulse_rider_statuses_v1";
   const WA_SENT_STORAGE_KEY = "fleetpulse_wa_sent_v1";
   const WA_PHONES_STORAGE_KEY = "fleetpulse_wa_phones_v1";
+  const FUEL_LOGS_STORAGE_KEY = "fleetpulse_fuel_logs_v1";
+  const FUEL_MAPPINGS_STORAGE_KEY = "fleetpulse_fuel_mappings_v1";
+  const FUEL_PREFS_STORAGE_KEY = "fleetpulse_fuel_prefs_v1";
   const DAILY_ARCHIVE_ID = "__DAILY_ARCHIVE_ALL__";
   const IDB_NAME = "FleetPulseArchiveDB";
   const IDB_STORE = "daily_csvs";
@@ -39,7 +42,24 @@
     riderStatuses: {},
     waPhones: {},
     hasPhonesApi: false,
+    hasWaSentApi: false,
+    hasFuelApi: false,
     serverConnected: false,
+    fuelLogs: { files: [], entries: [], updatedAt: "" },
+    fuelMappings: {},
+    costPrefs: {
+      includeCash: true,
+      includeBonus: true,
+      dateScope: "match", // "match" | "all"
+      riderFilter: "all", // "all" | "withFuel" | "negativeNet" | "highRatio"
+      bikeFilter: "all", // "all" | "withFuel" | "negativeNet" | "highRatio"
+      mapFilter: "unmatched", // "unmatched" | "all"
+      chartMode: "marginAsc", // "marginAsc" | "netDesc" | "fuelDesc"
+      sortKey: "netProfit",
+      sortDir: "desc",
+      bikeSortKey: "netProfit",
+      bikeSortDir: "desc"
+    },
     archiveMessage: "",
     customDate: {
       open: false,
@@ -68,6 +88,7 @@
     leaderboardMetric: "totalCash",
     leaderboardLimit: "15",
     selectedRiderId: null,
+    riderAvgDays: null,
     riderTierFilter: "all",
     riderSort: "dailyCashAsc",
     riderExcludeZeroCash: true,
@@ -76,6 +97,12 @@
     columnPreset: "essentials",
     sortKey: "cash",
     sortDir: "desc",
+    timePrefs: {
+      filter: "all", // "all" | "flagged" | "zeroOnline" | "clean" | "early" | "late"
+      vehicleFilter: "all", // "all" | "bike" | "scooter"
+      sortKey: "outsideDiff",
+      sortDir: "desc"
+    },
     waOutreach: {
       section: "below1800",
       excludeInactive: true,
@@ -114,6 +141,8 @@
 
     // Effort & Telemetry
     { key: "activeDays", label: "Active Rider-Days", unit: "days", cat: "effort", sumMode: "sum", decimals: 0, csvCol: "Active days" },
+    { key: "hrsOutside", label: "Hours Outside Gate", unit: "hrs", cat: "effort", sumMode: "sum", decimals: 1, csvCol: "Hrs outside" },
+    { key: "outsideDiff", label: "Outside − Working Gap", unit: "hrs", cat: "effort", sumMode: "sum", decimals: 1, derived: true },
     { key: "onlineHours", label: "Online Hours", unit: "hrs", cat: "effort", sumMode: "sum", decimals: 1, csvCol: "Online hours" },
     { key: "avgDailyOnlineHours", label: "Avg Daily Online Hours", unit: "hrs/d", cat: "effort", sumMode: "avgOnly", decimals: 2, csvCol: "Avg daily online hours" },
     { key: "kilometers", label: "Odometer Kilometers", unit: "km", cat: "effort", sumMode: "sumWarn", decimals: 1, csvCol: "Kilometers" },
@@ -140,14 +169,15 @@
   ];
 
   const EXPLORER_COLUMNS = {
-    essentials: ["rider", "bikeDisplay", "workStatusLabel", "cashTierLabel", "activeDays", "rides", "cash", "bonus", "totalCash", "avgDailyCash", "onlineHours", "cashPerHour", "avgFare", "utilization", "needsAttention"],
+    essentials: ["rider", "bikeDisplay", "vehicleType", "workStatusLabel", "cashTierLabel", "activeDays", "rides", "cash", "bonus", "totalCash", "avgDailyCash", "onlineHours", "cashPerHour", "avgFare", "utilization", "needsAttention"],
     revenue: ["rider", "bikeDisplay", "cashTierLabel", "activeDays", "rides", "avgRidesPerDay", "cash", "avgDailyCash", "bonus", "avgDailyBonus", "totalCash", "avgDailyTotalCash", "avgFare", "faresPerWindowDay", "target2600", "target20Rides", "target8h"],
-    telemetry: ["rider", "bikeDisplay", "activeDays", "onlineHours", "avgDailyOnlineHours", "kilometers", "avgDailyKm", "utilization", "cashPerHour", "ridesPerHour", "cashPerKm", "kmPerRide", "mappingIssues"],
+    telemetry: ["rider", "bikeDisplay", "vehicleType", "exitTime", "entryTime", "hrsOutside", "onlineHours", "outsideDiff", "activeDays", "avgDailyOnlineHours", "kilometers", "avgDailyKm", "utilization", "cashPerHour", "outsideCashPerHour", "ridesPerHour", "cashPerKm", "kmPerRide", "mappingIssues"],
     compliance: ["rider", "phone", "bikeDisplay", "workStatusLabel", "activeDays", "acceptanceRate", "completedRate", "onlineOrdersPct", "confirmedMisuse", "findingsWaiting", "mappingIssues", "expiredDocs", "missingDocs", "needsAttention"],
     all: [
-      "rider", "phone", "bikeDisplay", "workStatusLabel", "cashTierLabel", "activeDays", "windowDays", "rides", "avgRidesPerDay",
+      "rider", "phone", "bikeDisplay", "vehicleType", "workStatusLabel", "cashTierLabel", "exitTime", "entryTime", "hrsOutside", "onlineHours", "outsideDiff", "outsideCashPerHour",
+      "activeDays", "windowDays", "rides", "avgRidesPerDay",
       "cash", "avgDailyCash", "bonus", "avgDailyBonus", "totalCash", "avgDailyTotalCash",
-      "onlineHours", "avgDailyOnlineHours", "kilometers", "avgDailyKm", "avgFare", "fares", "faresPerWindowDay",
+      "avgDailyOnlineHours", "kilometers", "avgDailyKm", "avgFare", "fares", "faresPerWindowDay",
       "acceptanceRate", "completedRate", "onlineOrdersPct",
       "target2600", "target20Rides", "target8h", "utilization",
       "confirmedMisuse", "findingsWaiting", "mappingIssues", "expiredDocs", "missingDocs",
@@ -159,6 +189,12 @@
     rider: { label: "Rider", num: false },
     phone: { label: "Phone", num: false },
     bikeDisplay: { label: "Bike", num: false },
+    vehicleType: { label: "Type", num: false },
+    exitTime: { label: "Exit Time", num: false },
+    entryTime: { label: "Entry Time", num: false },
+    hrsOutside: { label: "Hrs Outside", num: true },
+    outsideDiff: { label: "Out−Work", num: true },
+    outsideCashPerHour: { label: "NPR/Out hr", num: true },
     workStatusLabel: { label: "Workforce", num: false },
     cashTierLabel: { label: "Cash Tier", num: false },
     activeDays: { label: "Active d", num: true },
@@ -266,6 +302,58 @@
     return ((parts[0]?.[0] || "") + (parts[1]?.[0] || "")).toUpperCase() || "?";
   }
 
+  function parseTimeOfDayMinutes(raw) {
+    if (raw === undefined || raw === null) return null;
+    const s = String(raw).trim().toUpperCase();
+    if (!s) return null;
+    const m12 = s.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)$/);
+    if (m12) {
+      let hh = Number(m12[1]);
+      const mm = Number(m12[2]);
+      if (!Number.isFinite(hh) || !Number.isFinite(mm) || hh < 1 || hh > 12 || mm < 0 || mm > 59) return null;
+      if (m12[3] === "AM") {
+        if (hh === 12) hh = 0;
+      } else if (hh !== 12) {
+        hh += 12;
+      }
+      return hh * 60 + mm;
+    }
+    const m24 = s.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+    if (m24) {
+      const hh = Number(m24[1]);
+      const mm = Number(m24[2]);
+      if (!Number.isFinite(hh) || !Number.isFinite(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+      return hh * 60 + mm;
+    }
+    return null;
+  }
+
+  function formatMinutesToTime12h(mins) {
+    if (mins === null || mins === undefined || Number.isNaN(mins)) return "";
+    const wrapped = ((Math.round(mins) % 1440) + 1440) % 1440;
+    const h24 = Math.floor(wrapped / 60);
+    const mm = wrapped % 60;
+    const ampm = h24 >= 12 ? "PM" : "AM";
+    let h12 = h24 % 12;
+    if (h12 === 0) h12 = 12;
+    return `${String(h12).padStart(2, "0")}:${String(mm).padStart(2, "0")} ${ampm}`;
+  }
+
+  function computeAverageEntryMinutes(exitMinsList, entryMinsList) {
+    if (!entryMinsList.length) return null;
+    const hasLateNightWrap = entryMinsList.some(m => m < 240) && exitMinsList.some(m => m >= 300);
+    const adjusted = entryMinsList.map(m => (hasLateNightWrap && m < 240 ? m + 1440 : m));
+    return Math.round(mean(adjusted)) % 1440;
+  }
+
+  function getExitTimeBand(exitMinutes) {
+    if (exitMinutes === null || exitMinutes === undefined || Number.isNaN(exitMinutes)) return "none";
+    if (exitMinutes < 480) return "before8";
+    if (exitMinutes < 600) return "8to10";
+    if (exitMinutes < 720) return "10to12";
+    return "after12";
+  }
+
   // =========================================================================
   // 3. RFC-4180 CSV PARSER & SCORECARD ENRICHMENT
   // =========================================================================
@@ -361,6 +449,20 @@
 
       const phone = getVal(arr, "Phone");
       const bike = getVal(arr, "Bike");
+      const vehicleType = getVal(arr, "Vehicle type").toLowerCase();
+      const exitMinutes = parseTimeOfDayMinutes(getVal(arr, "Exit time"));
+      const entryMinutes = parseTimeOfDayMinutes(getVal(arr, "Entry time"));
+      const exitTime = exitMinutes !== null ? formatMinutesToTime12h(exitMinutes) : "";
+      const entryTime = entryMinutes !== null ? formatMinutesToTime12h(entryMinutes) : "";
+      const rawHrsOutside = parseNum(getVal(arr, "Hrs outside"));
+      const gateSpanHours = (exitMinutes !== null && entryMinutes !== null)
+        ? Math.round((((entryMinutes >= exitMinutes ? entryMinutes - exitMinutes : (entryMinutes + 1440 - exitMinutes)) / 60)) * 100) / 100
+        : null;
+      const hasHrsOutsideCol = idxMap["Hrs outside"] !== undefined;
+      const hasExitEntryCol = idxMap["Exit time"] !== undefined || idxMap["Entry time"] !== undefined;
+      const hrsOutside = rawHrsOutside !== null ? rawHrsOutside : (hasHrsOutsideCol ? null : gateSpanHours);
+      const hasTimeTelemetry = hrsOutside !== null || exitMinutes !== null || entryMinutes !== null || hasHrsOutsideCol || hasExitEntryCol;
+
       const activeDays = parseNum(getVal(arr, "Active days")) ?? 0;
       const windowDays = parseNum(getVal(arr, "Window days")) ?? metadata.windowDays;
       const rides = parseNum(getVal(arr, "Rides")) ?? 0;
@@ -407,6 +509,16 @@
       const cashPerKm = kilometers > 0 ? cash / kilometers : 0;
       const kmPerRide = rides > 0 ? kilometers / rides : 0;
       const totalTargetHits = target2600 + target20Rides + target8h;
+      const outsideDiff = hrsOutside !== null ? Math.round((hrsOutside - onlineHours) * 100) / 100 : null;
+      const isOutsideFlagged = outsideDiff !== null && outsideDiff > 2;
+      const flaggedOutsideDays = isOutsideFlagged ? 1 : 0;
+      const gateDays = (hrsOutside !== null && hrsOutside > 0) || exitMinutes !== null || entryMinutes !== null
+        ? (windowDays > 1 ? activeDays : 1)
+        : 0;
+      const outsideDenom = gateDays > 0 ? gateDays : (activeDays > 0 ? activeDays : 0);
+      const avgHrsOutsidePerDay = hrsOutside !== null && outsideDenom > 0 ? hrsOutside / outsideDenom : null;
+      const avgOutsideDiffPerDay = outsideDiff !== null && outsideDenom > 0 ? outsideDiff / outsideDenom : null;
+      const outsideCashPerHour = hrsOutside !== null && hrsOutside > 0 ? cash / hrsOutside : null;
 
       const missingPapersMatch = needsAttention.match(/Missing papers:\s*(.+?)(?=,\s*\d+\s+serious|,\s*Rode\s+on|$)/i);
       const missingPapersList = missingPapersMatch
@@ -427,8 +539,23 @@
         searchBlob: normalizeSearch(`${riderName} ${phone} ${bike} ${needsAttention} ${tierObj.short}`),
         phone,
         bike,
+        vehicleType,
         bikeDisplay: bike || "Unlisted (No Bike)",
         bikeGroup,
+        exitTime,
+        entryTime,
+        exitMinutes,
+        entryMinutes,
+        hrsOutside,
+        gateSpanHours,
+        outsideDiff,
+        isOutsideFlagged,
+        flaggedOutsideDays,
+        gateDays,
+        avgHrsOutsidePerDay,
+        avgOutsideDiffPerDay,
+        outsideCashPerHour,
+        hasTimeTelemetry,
         cashTier: tierObj.id,
         cashTierLabel: tierObj.short,
         cashTierObj: tierObj,
@@ -1418,17 +1545,37 @@
   // =========================================================================
   // 7. RENDERING: OVERVIEW TAB
   // =========================================================================
-  function renderOverview(riders, summary) {
+  function getOverviewScope() {
+    const raw = state.filteredRiders || [];
+    const riders = raw.filter(r => r.workStatus !== "resigned");
+    return {
+      riders,
+      resignedRemoved: raw.length - riders.length,
+      summary: computeFleetSummary(riders)
+    };
+  }
+
+  function renderOverview(ridersIn, summaryIn, resignedRemovedIn) {
+    const raw = ridersIn || state.filteredRiders || [];
+    const riders = raw.filter(r => r.workStatus !== "resigned");
+    const resignedRemoved = typeof resignedRemovedIn === "number" ? resignedRemovedIn : (raw.length - riders.length);
+    const summary = (summaryIn && riders.length === raw.length) ? summaryIn : computeFleetSummary(riders);
+
     // Metadata banners
+    const resignedNote = resignedRemoved > 0 ? ` · ${resignedRemoved} resigned auto-removed` : "";
     document.getElementById("csv-note-banner").textContent = summary.totalRiders
-      ? `Showing ${riders.length} riders (${summary.activeCount} active, ${summary.inactiveCount} inactive) · ${state.metadata.rawComment || "Weekly Scorecard"}`
-      : "No riders match current filters.";
+      ? `Showing ${riders.length} riders (${summary.activeCount} active, ${summary.inactiveCount} inactive${resignedNote}) · ${state.metadata.rawComment || "Weekly Scorecard"}`
+      : resignedRemoved > 0
+        ? `0 active/working riders in Executive Overview (${resignedRemoved} resigned auto-removed).`
+        : "No riders match current filters.";
 
     const briefEl = document.getElementById("executive-brief-card");
     if (!riders.length) {
       briefEl.innerHTML = !state.snapshots.length
         ? `<div><h3>Welcome to FleetPulse Scorecard</h3><p>No rider CSV data is stored in this repository. Click <strong>Upload CSV(s)</strong> or <strong>Upload Folder</strong> above (or drag and drop your scorecard CSV files anywhere on this page) to generate your fleet overview, rider scorecards, daily trends, and WhatsApp outreach messages.</p></div>`
-        : `<div><h3>No Matching Riders</h3><p>Adjust your global filters above to view fleet analytics.</p></div>`;
+        : resignedRemoved > 0
+          ? `<div><h3>Only Resigned Riders in Current Filter (${resignedRemoved} auto-removed)</h3><p>Executive Overview automatically excludes resigned riders. Change or clear the <strong>Workforce</strong> filter above to view working riders, or inspect resigned riders in <strong>Full Data Explorer</strong> and <strong>Papers &amp; Telemetry &rarr; Resigned Registry</strong>.</p></div>`
+          : `<div><h3>No Matching Riders</h3><p>Adjust your global filters above to view fleet analytics.</p></div>`;
     } else {
       const topRider = [...riders].sort((a, b) => b.totalCash - a.totalCash)[0];
       const topYield = [...riders].filter(r => r.onlineHours >= 20).sort((a, b) => b.cashPerHour - a.cashPerHour)[0];
@@ -1436,7 +1583,7 @@
         <div>
           <h3>Manager Weekly Presentation Brief · ${escHtml(state.metadata.period)}</h3>
           <p>
-            <strong>${summary.activeCount} active riders</strong> (${riders.length} in view) completed
+            <strong>${summary.activeCount} active riders</strong> (${riders.length} in view${resignedRemoved > 0 ? ` · ${resignedRemoved} resigned auto-removed` : ""}) completed
             <strong>${fmtNum(summary.totalRides)} rides</strong> across <strong>${fmtNum(summary.totalHours, 1)} online hours</strong>,
             collecting <strong>${fmtNPR(summary.totalCash)}</strong> in passenger cash plus <strong>${fmtNPR(summary.totalBonus, 2)}</strong> in bonuses
             (<strong>${fmtNPR(summary.totalCashWithBonus, 2)} total</strong>).
@@ -1745,8 +1892,124 @@
       || null;
   }
 
+  function findRiderInList(list, idOrRider) {
+    if (!list || !list.length || !idOrRider) return null;
+    if (typeof idOrRider === "object") {
+      const pk = idOrRider.phoneKey;
+      const nk = idOrRider.nameKey;
+      return list.find(x => (pk && x.phoneKey === pk) || (nk && x.nameKey === nk) || x.id === idOrRider.id) || null;
+    }
+    const direct = list.find(x => x.id === idOrRider);
+    if (direct) return direct;
+    const ref = state.allRiders.find(x => x.id === idOrRider);
+    if (ref) {
+      return list.find(x => (ref.phoneKey && x.phoneKey === ref.phoneKey) || (ref.nameKey && x.nameKey === ref.nameKey)) || null;
+    }
+    return null;
+  }
+
+  function buildWeeklyDivisorRiders(baseRiders, nDays) {
+    const div = Math.max(1, Number(nDays) || 1);
+    const cloned = (baseRiders || []).map((r, idx) => {
+      const avgDailyCash = r.cash / div;
+      const avgDailyBonus = r.bonus / div;
+      const avgDailyTotalCash = r.totalCash / div;
+      const avgRidesPerDay = r.rides / div;
+      const avgDailyOnlineHours = r.onlineHours / div;
+      const avgDailyKm = r.kilometers / div;
+      const faresPerWindowDay = r.fares / div;
+      const tierObj = getCashTier(avgDailyCash);
+      return {
+        ...r,
+        id: `rDiv_${div}_${idx}_${r.rider}`,
+        windowDays: div,
+        avgDailyCash,
+        avgDailyBonus,
+        avgDailyTotalCash,
+        avgRidesPerDay,
+        avgDailyOnlineHours,
+        avgDailyKm,
+        faresPerWindowDay,
+        cashTier: tierObj.id,
+        cashTierLabel: tierObj.short,
+        cashTierObj: tierObj
+      };
+    });
+    applySavedStatusesToRiders(cloned);
+    return annotatePeersAndRanks(cloned);
+  }
+
+  function getRiderScorecardScope() {
+    const nDays = state.riderAvgDays;
+    if (!nDays || nDays <= 0) {
+      return {
+        riders: state.allRiders,
+        startDate: state.metadata.startDate || "",
+        endDate: state.metadata.endDate || "",
+        windowDays: state.metadata.windowDays || 1,
+        periodLabel: state.metadata.period || "Loaded Period",
+        mode: "all",
+        requestedDays: null,
+        actualDays: state.metadata.windowDays || 1
+      };
+    }
+
+    let dailySnaps = getDailySnapshots();
+    const activePrimary = getPrimarySnapshot();
+    const capDate = state.customDate.active && state.customDate.to
+      ? state.customDate.to
+      : (activePrimary?.isDaily && state.primarySnapshotId !== DAILY_ARCHIVE_ID ? activePrimary.metadata.endDate : "");
+    if (capDate) {
+      const capped = dailySnaps.filter(s => s.metadata.startDate && s.metadata.startDate <= capDate);
+      if (capped.length) dailySnaps = capped;
+    }
+
+    if (dailySnaps.length >= 1) {
+      const sliceSnaps = dailySnaps.slice(-nDays);
+      const effDays = sliceSnaps.length;
+      const sDate = sliceSnaps[0].metadata.startDate || "";
+      const eDate = sliceSnaps[sliceSnaps.length - 1].metadata.startDate || sDate;
+      const combined = synthesizeCombinedRiders(sliceSnaps, sDate, eDate, effDays);
+      return {
+        riders: combined,
+        startDate: sDate,
+        endDate: eDate,
+        windowDays: effDays,
+        periodLabel: effDays === 1 ? sDate : `${sDate} to ${eDate}`,
+        mode: "daily_slice",
+        requestedDays: nDays,
+        actualDays: effDays
+      };
+    }
+
+    return {
+      riders: buildWeeklyDivisorRiders(state.allRiders, nDays),
+      startDate: state.metadata.startDate || "",
+      endDate: state.metadata.endDate || "",
+      windowDays: nDays,
+      periodLabel: `${state.metadata.period || "Weekly"} (÷${nDays}d)`,
+      mode: "weekly_divisor",
+      requestedDays: nDays,
+      actualDays: nDays
+    };
+  }
+
+  function applyRiderAvgDays(newDays) {
+    const prevScope = getRiderScorecardScope();
+    const prevRider = findRiderInList(prevScope.riders, state.selectedRiderId) || findRiderInList(state.allRiders, state.selectedRiderId);
+    const parsed = Number(newDays);
+    state.riderAvgDays = (Number.isFinite(parsed) && parsed >= 1) ? Math.min(90, Math.round(parsed)) : null;
+    const nextScope = getRiderScorecardScope();
+    const matched = prevRider ? findRiderInList(nextScope.riders, prevRider) : null;
+    state.selectedRiderId = matched ? matched.id : null;
+    state.waOutreach.previewRiderId = matched ? matched.id : null;
+    populateRiderSelector(true);
+    renderRiderScorecard();
+  }
+
   function openRiderProfile(riderId) {
-    const target = state.allRiders.find(r => r.id === riderId);
+    const scope = getRiderScorecardScope();
+    const target = findRiderInList(scope.riders, riderId) || findRiderInList(state.allRiders, riderId);
     if (target) {
       if (state.riderTierFilter !== "all" && (target.cashTier !== state.riderTierFilter || (state.riderTierFilter === "critical" && (target.avgDailyCash || 0) <= 0))) {
         state.riderTierFilter = "all";
@@ -1762,10 +2025,10 @@
         if (chk) chk.checked = true;
       }
     }
-    state.selectedRiderId = riderId;
+    state.selectedRiderId = target ? target.id : riderId;
     populateRiderSelector(false);
     const sel = document.getElementById("rider-select");
-    if (sel) sel.value = riderId;
+    if (sel && state.selectedRiderId) sel.value = state.selectedRiderId;
     switchTab("rider");
     renderRiderScorecard();
   }
@@ -2439,11 +2702,12 @@
   // =========================================================================
   // 9. RENDERING: INDIVIDUAL RIDER SCORECARD (1-ON-1 PRESENTATION)
   // =========================================================================
-  function getSortedFilteredRidersForProfile() {
+  function getSortedFilteredRidersForProfile(scopeRiders = null) {
     const compSnap = getCompareSnapshot();
+    const basePool = scopeRiders || getRiderScorecardScope().riders;
     let list = state.riderIncludeResigned
-      ? [...state.allRiders]
-      : state.allRiders.filter(r => r.workStatus !== "resigned");
+      ? [...basePool]
+      : basePool.filter(r => r.workStatus !== "resigned");
 
     if (state.riderExcludeZeroCash) {
       list = list.filter(r => (r.avgDailyCash || 0) > 0);
@@ -2491,9 +2755,37 @@
   }
 
   function populateRiderSelector(selectFirstIfMissing = true) {
+    const scope = getRiderScorecardScope();
+    const scopeRiders = scope.riders;
+
+    // Sync N-day average bar controls & status pill
+    const avgInput = document.getElementById("rider-avg-days-input");
+    if (avgInput && document.activeElement !== avgInput) {
+      avgInput.value = state.riderAvgDays ? String(state.riderAvgDays) : "";
+    }
+    document.querySelectorAll("[data-rider-avg-preset]").forEach(btn => {
+      const pVal = btn.dataset.riderAvgPreset;
+      const isAct = pVal === "all" ? !state.riderAvgDays : Number(pVal) === state.riderAvgDays;
+      btn.classList.toggle("active", isAct);
+    });
+    const avgPill = document.getElementById("rider-avg-scope-pill");
+    if (avgPill) {
+      if (!state.riderAvgDays) {
+        avgPill.textContent = `All Loaded (${scope.windowDays}d · ${scope.periodLabel})`;
+        avgPill.className = "pill pill-info";
+      } else if (scope.mode === "daily_slice") {
+        const capNote = scope.actualDays < scope.requestedDays ? ` (only ${scope.actualDays} daily CSV available)` : "";
+        avgPill.textContent = `Last ${scope.actualDays} Daily CSV${scope.actualDays === 1 ? "" : "s"} · ${scope.periodLabel} · Avg ÷ Active d${capNote}`;
+        avgPill.className = "pill pill-ok";
+      } else {
+        avgPill.textContent = `Weekly CSV ÷ ${scope.requestedDays}d (Upload daily CSVs for exact rolling slice)`;
+        avgPill.className = "pill pill-warn";
+      }
+    }
+
     const resignedPool = state.riderIncludeResigned
-      ? state.allRiders
-      : state.allRiders.filter(r => r.workStatus !== "resigned");
+      ? scopeRiders
+      : scopeRiders.filter(r => r.workStatus !== "resigned");
     const earningPool = resignedPool.filter(r => (r.avgDailyCash || 0) > 0);
     const basePool = state.riderExcludeZeroCash ? earningPool : resignedPool;
     const zeroExcludedCount = resignedPool.length - earningPool.length;
@@ -2523,7 +2815,7 @@
       });
     }
 
-    const sorted = getSortedFilteredRidersForProfile();
+    const sorted = getSortedFilteredRidersForProfile(scopeRiders);
     const sel = document.getElementById("rider-select");
     const countSpan = document.getElementById("rider-filtered-count");
     if (countSpan) countSpan.textContent = sorted.length;
@@ -2532,10 +2824,11 @@
       ? sorted.map(r => `<option value="${escHtml(r.id)}">#${r.rankDailyCash} · ${r.workStatus !== "working" ? `[${escHtml(r.workStatusLabel)}] ` : ""}${escHtml(r.rider)} · ${escHtml(r.cashTierLabel)} (${fmtNPR(r.avgDailyCash, 0)}/d · ${r.activeDays}d)</option>`).join("")
       : `<option value="">No riders in this tier</option>`;
 
-    if (selectFirstIfMissing || !state.selectedRiderId || !sorted.some(r => r.id === state.selectedRiderId)) {
-      if (!sorted.some(r => r.id === state.selectedRiderId)) {
-        state.selectedRiderId = sorted[0]?.id || null;
-      }
+    const matchedCurrent = findRiderInList(sorted, state.selectedRiderId);
+    if (matchedCurrent) {
+      state.selectedRiderId = matchedCurrent.id;
+    } else if (selectFirstIfMissing || !state.selectedRiderId) {
+      state.selectedRiderId = sorted[0]?.id || null;
     }
     if (state.selectedRiderId && sorted.some(r => r.id === state.selectedRiderId)) {
       sel.value = state.selectedRiderId;
@@ -2573,6 +2866,12 @@
             ${r.workStatusNote
               ? `<div class="qp-note" title="Status Note${r.workStatusDate ? ` (${escHtml(r.workStatusDate)})` : ""}: ${escHtml(r.workStatusNote)}"><span class="qp-note-lbl">Note${r.workStatusDate ? ` (${escHtml(r.workStatusDate.slice(5))})` : ""}:</span> ${escHtml(r.workStatusNote)}</div>`
               : ""}
+            ${(() => {
+              const sInfo = getRiderWaSentInfo(r);
+              return sInfo.count
+                ? `<div class="qp-wa-sent" title="WhatsApp sent on: ${escHtml(sInfo.datesList.map(ev => ev.date).join(", "))}">Message Sent · ${escHtml(formatShortDateName(sInfo.latestDate))}${sInfo.count > 1 ? ` (${sInfo.count}d)` : ""}</div>`
+                : "";
+            })()}
           </button>
         `;
       }).join("");
@@ -2586,13 +2885,13 @@
       });
     }
 
-    // Quick-jump chips across full roster
-    const byTotal = [...state.allRiders].sort((a, b) => b.totalCash - a.totalCash);
-    const byDailyAsc = [...state.allRiders].filter(r => r.activeDays > 0).sort((a, b) => a.avgDailyCash - b.avgDailyCash);
-    const mostRides = [...state.allRiders].sort((a, b) => b.rides - a.rides)[0];
-    const bestYield = [...state.allRiders].filter(r => r.onlineHours >= 20).sort((a, b) => b.cashPerHour - a.cashPerHour)[0];
-    const mostFindings = [...state.allRiders].sort((a, b) => b.findingsWaiting - a.findingsWaiting)[0];
-    const biggestDrop = [...state.allRiders]
+    // Quick-jump chips across current scorecard roster
+    const byTotal = [...scopeRiders].sort((a, b) => b.totalCash - a.totalCash);
+    const byDailyAsc = [...scopeRiders].filter(r => r.activeDays > 0).sort((a, b) => a.avgDailyCash - b.avgDailyCash);
+    const mostRides = [...scopeRiders].sort((a, b) => b.rides - a.rides)[0];
+    const bestYield = [...scopeRiders].filter(r => r.onlineHours >= 20).sort((a, b) => b.cashPerHour - a.cashPerHour)[0];
+    const mostFindings = [...scopeRiders].sort((a, b) => b.findingsWaiting - a.findingsWaiting)[0];
+    const biggestDrop = [...scopeRiders]
       .map(r => ({ r, prev: findRiderInSnapshot(compSnap, r) }))
       .filter(x => x.prev && x.prev.activeDays > 0)
       .sort((a, b) => (a.r.avgDailyCash - a.prev.avgDailyCash) - (b.r.avgDailyCash - b.prev.avgDailyCash))[0]?.r;
@@ -2923,16 +3222,80 @@
 
   const WA_SECTIONS = [
     { id: "below1800", label: "1. Below 1,800 (Bottom Performers)", match: r => r.avgDailyCash < 1800 },
-    { id: "2100_2599", label: "2. 2,100–2,599", match: r => r.avgDailyCash >= 2100 && r.avgDailyCash < 2600 },
-    { id: "above2600", label: "3. > 2,600", match: r => r.avgDailyCash >= 2600 }
+    { id: "1800_2099", label: "2. 1,800–2,099", match: r => r.avgDailyCash >= 1800 && r.avgDailyCash < 2100 },
+    { id: "2100_2599", label: "3. 2,100–2,599", match: r => r.avgDailyCash >= 2100 && r.avgDailyCash < 2600 },
+    { id: "above2600", label: "4. > 2,600", match: r => r.avgDailyCash >= 2600 }
   ];
+
+  function isWaCoachingSection(sectionId) {
+    return sectionId === "below1800" || sectionId === "1800_2099";
+  }
+
+  function getWaSectionShortLabel(sectionId) {
+    if (sectionId === "below1800") return "Below 1,800";
+    if (sectionId === "1800_2099") return "1,800–2,099";
+    if (sectionId === "2100_2599") return "2,100–2,599";
+    if (sectionId === "above2600") return "> 2,600";
+    return "";
+  }
+
+  function buildWaSentDatesMap(rec) {
+    const map = {};
+    if (!rec || typeof rec !== "object") return map;
+    if (rec.dates && typeof rec.dates === "object") {
+      Object.entries(rec.dates).forEach(([dk, ev]) => {
+        if (!ev || typeof ev !== "object") return;
+        const dKey = (ev.date && String(ev.date).trim()) || dk;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dKey)) return;
+        map[dKey] = {
+          date: dKey,
+          at: ev.at || rec.at || "",
+          section: ev.section || ""
+        };
+      });
+      return map;
+    }
+    const fallbackDate = rec.date ? String(rec.date).trim() : "";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(fallbackDate)) {
+      map[fallbackDate] = {
+        date: fallbackDate,
+        at: rec.at || "",
+        section: rec.section || ""
+      };
+    }
+    return map;
+  }
+
+  function normalizeWaSentRecord(rec, fallbackKey = "") {
+    if (!rec || typeof rec !== "object") return null;
+    const dates = buildWaSentDatesMap(rec);
+    const list = Object.values(dates).sort((a, b) => a.date.localeCompare(b.date));
+    if (!list.length) return null;
+    const latest = list[list.length - 1];
+    return {
+      key: rec.key || fallbackKey || "",
+      phoneKey: rec.phoneKey || "",
+      nameKey: rec.nameKey || "",
+      rider: rec.rider || "",
+      date: latest.date,
+      at: latest.at || rec.at || "",
+      dates
+    };
+  }
 
   function loadWaSentLog() {
     try {
       const raw = localStorage.getItem(WA_SENT_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === "object") state.waOutreach.sentLog = parsed;
+        if (parsed && typeof parsed === "object") {
+          const normalized = {};
+          Object.entries(parsed).forEach(([k, rec]) => {
+            const norm = normalizeWaSentRecord(rec, k);
+            if (norm) normalized[k] = norm;
+          });
+          state.waOutreach.sentLog = normalized;
+        }
       }
     } catch {
       // Ignore storage error
@@ -2945,17 +3308,178 @@
     } catch {
       // Ignore storage error
     }
+    if (state.hasWaSentApi && window.location.protocol.startsWith("http")) {
+      fetch("/api/wa-sent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sentLog: state.waOutreach.sentLog })
+      }).catch(() => {});
+    }
+  }
+
+  async function syncWaSentWithServer() {
+    if (!window.location.protocol.startsWith("http")) return;
+    try {
+      const hResp = await fetch("/api/health", { cache: "no-store" });
+      if (!hResp.ok) return;
+      const health = await hResp.json();
+      state.hasWaSentApi = Boolean(health?.hasWaSentApi);
+      if (!state.hasWaSentApi) return;
+
+      const resp = await fetch("/api/wa-sent", { cache: "no-store" });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      const srv = data?.sentLog;
+      if (srv && typeof srv === "object") {
+        const merged = {};
+        let changedServer = false;
+        Object.entries(srv).forEach(([k, rec]) => {
+          const norm = normalizeWaSentRecord(rec, k);
+          if (norm) merged[k] = norm;
+        });
+        Object.entries(state.waOutreach.sentLog).forEach(([k, locRec]) => {
+          const locNorm = normalizeWaSentRecord(locRec, k);
+          if (!locNorm) return;
+          const srvNorm = merged[k];
+          if (!srvNorm) {
+            merged[k] = locNorm;
+            changedServer = true;
+          } else {
+            const combinedDates = { ...srvNorm.dates };
+            Object.entries(locNorm.dates).forEach(([dKey, locEv]) => {
+              const sEv = combinedDates[dKey];
+              if (!sEv || (locEv.at || "") > (sEv.at || "")) {
+                combinedDates[dKey] = locEv;
+                changedServer = true;
+              }
+            });
+            merged[k] = normalizeWaSentRecord({
+              ...srvNorm,
+              ...locNorm,
+              dates: combinedDates
+            }, k);
+          }
+        });
+        state.waOutreach.sentLog = merged;
+        try {
+          localStorage.setItem(WA_SENT_STORAGE_KEY, JSON.stringify(merged));
+        } catch {
+          // Ignore storage error
+        }
+        if (changedServer) {
+          saveWaSentLog();
+        }
+      }
+    } catch {
+      // Older server instance fallback: localStorage continues seamlessly
+    }
   }
 
   function getRiderWaKey(r) {
     return r ? (r.phoneKey || r.nameKey || r.id) : "";
   }
 
-  function markWaSent(r) {
+  function findWaSentRecord(r) {
+    if (!r) return null;
+    const log = state.waOutreach.sentLog;
+    if (r.phoneKey && log[r.phoneKey]) return { key: r.phoneKey, rec: log[r.phoneKey] };
+    if (r.nameKey && log[r.nameKey]) return { key: r.nameKey, rec: log[r.nameKey] };
+    const idKey = getRiderWaKey(r);
+    if (idKey && log[idKey]) return { key: idKey, rec: log[idKey] };
+    const entry = Object.entries(log).find(([, rec]) => rec && rec.nameKey && r.nameKey && rec.nameKey === r.nameKey);
+    return entry ? { key: entry[0], rec: entry[1] } : null;
+  }
+
+  function getRiderWaSentHistory(r) {
+    const found = findWaSentRecord(r);
+    if (!found) return [];
+    const dates = buildWaSentDatesMap(found.rec);
+    return Object.values(dates).sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  function getRiderWaSentInfo(r) {
+    const datesList = getRiderWaSentHistory(r);
+    const latest = datesList.length ? datesList[datesList.length - 1] : null;
+    const todayIso = getLocalTodayIso();
+    return {
+      count: datesList.length,
+      latestDate: latest?.date || "",
+      latestAt: latest?.at || "",
+      datesList,
+      sentToday: Boolean(datesList.some(ev => ev.date === todayIso))
+    };
+  }
+
+  function markWaSent(r, dateIso = null, sectionId = null) {
     const k = getRiderWaKey(r);
     if (!k) return;
-    state.waOutreach.sentLog[k] = { date: getLocalTodayIso(), at: new Date().toISOString() };
+    const found = findWaSentRecord(r);
+    const trimmedDate = dateIso ? String(dateIso).trim() : "";
+    const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(trimmedDate) ? trimmedDate : getLocalTodayIso();
+    const nowIso = new Date().toISOString();
+    const prevDates = found ? buildWaSentDatesMap(found.rec) : {};
+    prevDates[targetDate] = {
+      date: targetDate,
+      at: nowIso,
+      section: sectionId || getWhatsAppSectionForValue(r.avgDailyCash)
+    };
+    if (found && found.key !== k) delete state.waOutreach.sentLog[found.key];
+    state.waOutreach.sentLog[k] = normalizeWaSentRecord({
+      key: k,
+      phoneKey: r.phoneKey || found?.rec?.phoneKey || "",
+      nameKey: r.nameKey || found?.rec?.nameKey || "",
+      rider: r.rider || found?.rec?.rider || "",
+      dates: prevDates
+    }, k);
     saveWaSentLog();
+  }
+
+  function removeWaSentDate(r, dateIso) {
+    const found = findWaSentRecord(r);
+    if (!found || !dateIso) return;
+    const dates = buildWaSentDatesMap(found.rec);
+    delete dates[dateIso];
+    const norm = normalizeWaSentRecord({
+      key: found.rec.key || found.key,
+      phoneKey: found.rec.phoneKey || "",
+      nameKey: found.rec.nameKey || "",
+      rider: found.rec.rider || "",
+      dates
+    }, found.key);
+    if (!norm) {
+      delete state.waOutreach.sentLog[found.key];
+    } else {
+      state.waOutreach.sentLog[found.key] = norm;
+    }
+    saveWaSentLog();
+  }
+
+  function clearTodayWaSent() {
+    const todayIso = getLocalTodayIso();
+    const nextLog = {};
+    Object.entries(state.waOutreach.sentLog).forEach(([k, rec]) => {
+      const dates = buildWaSentDatesMap(rec);
+      delete dates[todayIso];
+      const norm = normalizeWaSentRecord({
+        key: rec?.key || k,
+        phoneKey: rec?.phoneKey || "",
+        nameKey: rec?.nameKey || "",
+        rider: rec?.rider || "",
+        dates
+      }, k);
+      if (norm) nextLog[k] = norm;
+    });
+    state.waOutreach.sentLog = nextLog;
+    saveWaSentLog();
+  }
+
+  function refreshAfterWaSentChange(affectedRiderId = null) {
+    populateRiderSelector(false);
+    if (!affectedRiderId || affectedRiderId === state.selectedRiderId) {
+      renderRiderScorecard();
+    } else {
+      renderWhatsAppOutreach();
+    }
   }
 
   function loadSavedWaPhones() {
@@ -3059,7 +3583,8 @@
       updatedAt: new Date().toISOString()
     };
     saveWaPhonesToStorage();
-    const curActive = state.allRiders.find(x => x.id === state.selectedRiderId);
+    const curScopeRiders = getRiderScorecardScope().riders;
+    const curActive = findRiderInList(curScopeRiders, state.selectedRiderId);
     if (curActive) updateActiveRiderWhatsAppButton(curActive);
     renderWhatsAppOutreach();
     return true;
@@ -3072,7 +3597,8 @@
     delete state.waPhones[key];
     if (prev?.key) delete state.waPhones[prev.key];
     saveWaPhonesToStorage();
-    const curActive = state.allRiders.find(x => x.id === state.selectedRiderId);
+    const curScopeRiders = getRiderScorecardScope().riders;
+    const curActive = findRiderInList(curScopeRiders, state.selectedRiderId);
     if (curActive) updateActiveRiderWhatsAppButton(curActive);
     renderWhatsAppOutreach();
     return true;
@@ -3100,14 +3626,19 @@
     return `${mos[Number(parts[1])] || parts[1]} ${Number(parts[2])}`;
   }
 
-  function getLast4DailyCashBreakdown(riderObj) {
+  function getLastNDailyCashBreakdown(riderObj, daysCount = null) {
+    const nDays = Math.max(1, Number(daysCount || state.riderAvgDays || 4));
     let dailySnaps = getDailySnapshots();
-    if (state.customDate.active && state.customDate.to) {
-      const scoped = dailySnaps.filter(s => s.metadata.startDate <= state.customDate.to);
+    const activePrimary = getPrimarySnapshot();
+    const capDate = (state.customDate.active && state.customDate.to)
+      ? state.customDate.to
+      : (activePrimary?.isDaily && state.primarySnapshotId !== DAILY_ARCHIVE_ID ? activePrimary.metadata.endDate : "");
+    if (capDate) {
+      const scoped = dailySnaps.filter(s => s.metadata.startDate <= capDate);
       if (scoped.length) dailySnaps = scoped;
     }
-    const last4Asc = dailySnaps.slice(-4);
-    const desc = [...last4Asc].reverse();
+    const lastNAsc = dailySnaps.slice(-nDays);
+    const desc = [...lastNAsc].reverse();
     const entries = desc.map((snap, idx) => {
       const match = findRiderInSnapshot(snap, riderObj);
       const cashVal = match ? Math.round(match.cash) : 0;
@@ -3119,36 +3650,43 @@
 
     const yesterdayCash = entries.length ? entries[0].cash : Math.round(riderObj?.avgDailyCash || 0);
     const nonZeroEntries = entries.filter(e => e.cash > 0);
-    const fourDayAvg = entries.length
+    const nDayAvg = entries.length
       ? (nonZeroEntries.length ? Math.round(sum(nonZeroEntries.map(e => e.cash)) / nonZeroEntries.length) : 0)
       : Math.round(riderObj?.avgDailyCash || 0);
     const windowRange = entries.length
-      ? `${entries[entries.length - 1].shortDate} – ${entries[0].shortDate}`
+      ? (entries.length === 1 ? entries[0].shortDate : `${entries[entries.length - 1].shortDate} – ${entries[0].shortDate}`)
       : (state.metadata.period || "Current Period");
 
-    return { entries, yesterdayCash, fourDayAvg, windowRange };
+    return { entries, nDays: entries.length || nDays, yesterdayCash, fourDayAvg: nDayAvg, nDayAvg, windowRange };
   }
 
   function buildDefaultWhatsAppMessage(riderObj, sectionId = "below1800") {
-    if (!riderObj || sectionId !== "below1800") return "";
-    const { entries, yesterdayCash, fourDayAvg } = getLast4DailyCashBreakdown(riderObj);
-    const lineForSlot = idx => {
+    if (!riderObj || !isWaCoachingSection(sectionId)) return "";
+    const targetDays = Math.max(1, Number(state.riderAvgDays || 4));
+    const { entries, yesterdayCash, nDayAvg } = getLastNDailyCashBreakdown(riderObj, targetDays);
+    const slotsCount = entries.length ? entries.length : targetDays;
+    const breakdownLines = Array.from({ length: slotsCount }, (_, idx) => {
       const ent = entries[idx];
       if (ent) return `- ${ent.lineLabel}: NPR ${fmtNum(ent.cash, 0)}`;
       const fbLabel = idx === 0 ? "Hijo" : idx === 1 ? "Day Before Yesterday" : `Day -${idx}`;
       return `- ${fbLabel}: NPR 0`;
-    };
-    const breakdownLines = [0, 1, 2, 3].map(lineForSlot).join("\n");
+    }).join("\n");
+    const daySpanPhrase = slotsCount === 1
+      ? `Aaja / latest 1 din ko tapai ko cash collection:`
+      : `Sathai, pachhillo ${slotsCount} din ko tapai ko cash collection:`;
+    const avgSentence = slotsCount === 1
+      ? `Yasari tapai ko average cash collection NPR ${fmtNum(nDayAvg, 0)} matra huncha. Kripaya yeslai ali improve garna focus garnuhola hai.`
+      : `Yasari pachhillo ${slotsCount} din ko average cash collection NPR ${fmtNum(nDayAvg, 0)} matra huncha. Kripaya yeslai ali improve garna focus garnuhola hai.`;
 
     return [
       `Hello ${riderObj.rider} ji,`,
       ``,
       `Hijo tapai ko cash collection NPR ${fmtNum(yesterdayCash, 0)} matra bhayeko dekhincha. Kehi karan le cash collection kam bhayeko ho?`,
       ``,
-      `Sathai, pachhillo 4 din ko tapai ko cash collection:`,
+      daySpanPhrase,
       breakdownLines,
       ``,
-      `Yasari pachhillo 4 din ko average cash collection NPR ${fmtNum(fourDayAvg, 0)} matra huncha. Kripaya yeslai ali improve garna focus garnuhola hai.`,
+      avgSentence,
       ``,
       `Euta sano calculation hernus:`,
       ``,
@@ -3181,10 +3719,11 @@
   }
 
   function getWhatsAppSectionForValue(avgCash) {
-    if (avgCash < 1800) return "below1800";
-    if (avgCash >= 2100 && avgCash < 2600) return "2100_2599";
-    if (avgCash >= 2600) return "above2600";
-    return "2100_2599";
+    const v = Number(avgCash) || 0;
+    if (v < 1800) return "below1800";
+    if (v < 2100) return "1800_2099";
+    if (v < 2600) return "2100_2599";
+    return "above2600";
   }
 
   function updateActiveRiderWhatsAppButton(riderObj) {
@@ -3197,16 +3736,18 @@
       btn.title = "No valid phone number available for this rider";
       return;
     }
-    const secId = riderObj.avgDailyCash < 1800 ? "below1800" : getWhatsAppSectionForValue(riderObj.avgDailyCash);
+    const secId = getWhatsAppSectionForValue(riderObj.avgDailyCash);
     const msg = getWhatsAppMessageForRider(riderObj, secId);
+    const sentInfo = getRiderWaSentInfo(riderObj);
+    const sentSuffix = sentInfo.count ? ` · Sent: ${sentInfo.datesList.map(ev => ev.date).join(", ")}` : "";
     btn.setAttribute("href", buildWhatsAppUrl(effectivePhone, msg));
     btn.classList.remove("is-disabled");
-    btn.title = `Open WhatsApp Click-to-Chat for ${riderObj.rider} (${effectivePhone}${isCustomWaPhone(riderObj) ? " · Custom WA" : ""})`;
+    btn.title = `Open WhatsApp Click-to-Chat for ${riderObj.rider} (${effectivePhone}${isCustomWaPhone(riderObj) ? " · Custom WA" : ""}${sentSuffix})`;
   }
 
   function getWhatsAppSectionRiders(sectionId) {
     const cfg = WA_SECTIONS.find(s => s.id === sectionId) || WA_SECTIONS[0];
-    let pool = state.allRiders.filter(cfg.match);
+    let pool = getRiderScorecardScope().riders.filter(cfg.match);
     if (state.waOutreach.excludeInactive) {
       pool = pool.filter(r => r.workStatus === "working");
     }
@@ -3242,16 +3783,27 @@
     }
 
     const todayIso = getLocalTodayIso();
-    const hasSentToday = Object.values(state.waOutreach.sentLog).some(x => x?.date === todayIso);
+    const hasSentToday = Object.values(state.waOutreach.sentLog).some(rec => Boolean(buildWaSentDatesMap(rec)[todayIso]));
     if (clearSentBtn) clearSentBtn.classList.toggle("hidden", !hasSentToday);
 
-    const dailySnaps = getDailySnapshots();
-    const last4 = dailySnaps.slice(-4);
-    const spanTxt = last4.length
-      ? `${formatShortDateName(last4[0].metadata.startDate)} – ${formatShortDateName(last4[last4.length - 1].metadata.startDate)} (${last4.length}d)`
+    const waTargetDays = Math.max(1, Number(state.riderAvgDays || 4));
+    let dailySnaps = getDailySnapshots();
+    const activePrimary = getPrimarySnapshot();
+    const waCapDate = (state.customDate.active && state.customDate.to)
+      ? state.customDate.to
+      : (activePrimary?.isDaily && state.primarySnapshotId !== DAILY_ARCHIVE_ID ? activePrimary.metadata.endDate : "");
+    if (waCapDate) {
+      const capped = dailySnaps.filter(s => s.metadata.startDate && s.metadata.startDate <= waCapDate);
+      if (capped.length) dailySnaps = capped;
+    }
+    const lastN = dailySnaps.slice(-waTargetDays);
+    const spanTxt = lastN.length
+      ? (lastN.length === 1
+          ? `${formatShortDateName(lastN[0].metadata.startDate)} (1d)`
+          : `${formatShortDateName(lastN[0].metadata.startDate)} – ${formatShortDateName(lastN[lastN.length - 1].metadata.startDate)} (${lastN.length}d)`)
       : state.metadata.period;
     if (subEl) {
-      subEl.textContent = `Lowest positive earners sorted first (NPR 0 at bottom) · 4-day cash window: ${spanTxt}`;
+      subEl.textContent = `Lowest positive earners sorted first (NPR 0 at bottom) · ${lastN.length || waTargetDays}-day cash window: ${spanTxt}`;
     }
 
     tabsEl.innerHTML = WA_SECTIONS.map(sec => {
@@ -3298,15 +3850,17 @@
       const waDigits = formatWhatsAppDigits(effectivePhone);
       const msg = getWhatsAppMessageForRider(item, state.waOutreach.section);
       const waUrl = buildWhatsAppUrl(effectivePhone, msg);
-      const sentInfo = state.waOutreach.sentLog[getRiderWaKey(item)];
-      const sentToday = sentInfo?.date === todayIso;
-      const b4d = state.waOutreach.section === "below1800" ? getLast4DailyCashBreakdown(item) : null;
+      const sentInfo = getRiderWaSentInfo(item);
+      const sentDatesFull = sentInfo.datesList.map(ev => ev.date).join(", ");
+      const b4d = isWaCoachingSection(state.waOutreach.section) ? getLastNDailyCashBreakdown(item, state.riderAvgDays || 4) : null;
 
       let statusBadge = "";
       if (item.workStatus !== "working") {
         statusBadge = `<span class="pill ${item.workStatusPillCls}">${escHtml(item.workStatusLabel)}</span>`;
       } else if (item.avgDailyCash < 1800) {
         statusBadge = `<span class="pill pill-bad">${item.hasAttention ? "Needs attention" : "Critical"}</span>`;
+      } else if (item.avgDailyCash < 2100) {
+        statusBadge = `<span class="pill pill-warn">Push Needed</span>`;
       } else if (item.avgDailyCash >= 2600) {
         statusBadge = `<span class="pill pill-ok">Best</span>`;
       } else {
@@ -3319,11 +3873,13 @@
             <div class="wa-row-name">
               <span>${escHtml(item.rider)}</span>
               ${customPhoneUsed ? `<span class="pill pill-info" style="padding:1px 6px;font-size:10px" title="CSV number: ${escHtml(csvPhoneDisp)}">Custom WA</span>` : ""}
-              ${sentToday ? `<span class="pill pill-ok" style="padding:1px 6px;font-size:10px">Sent Today</span>` : ""}
+              ${sentInfo.count
+                ? `<span class="pill ${sentInfo.sentToday ? "pill-ok" : "pill-wa-past"}" style="padding:1px 6px;font-size:10px" title="WhatsApp message sent on: ${escHtml(sentDatesFull)}">Message Sent · ${escHtml(formatShortDateName(sentInfo.latestDate))}${sentInfo.sentToday ? " (Today)" : ""}${sentInfo.count > 1 ? ` (${sentInfo.count}d)` : ""}</span>`
+                : ""}
             </div>
             <div class="wa-row-sub">
               ${escHtml(phoneDisp)}${customPhoneUsed && csvPhoneDisp !== phoneDisp ? ` <span style="color:#64748b">(CSV: ${escHtml(csvPhoneDisp)})</span>` : ""} · NPR ${fmtNum(item.avgDailyCash, 0)} average
-              ${b4d ? ` · <span style="color:#64748b">Hijo: NPR ${fmtNum(b4d.yesterdayCash, 0)} · 4d avg: NPR ${fmtNum(b4d.fourDayAvg, 0)}</span>` : ""}
+              ${b4d ? ` · <span style="color:#64748b">Hijo: NPR ${fmtNum(b4d.yesterdayCash, 0)} · ${b4d.nDays}d avg: NPR ${fmtNum(b4d.nDayAvg, 0)}</span>` : ""}
             </div>
           </div>
           <div class="wa-row-actions">
@@ -3353,9 +3909,10 @@
     const pUrl = buildWhatsAppUrl(pEffectivePhone, pMsg);
     const pDigits = formatWhatsAppDigits(pEffectivePhone);
     const pKey = getRiderWaKey(previewRider);
+    const pSentInfo = getRiderWaSentInfo(previewRider);
     const draftKey = `${state.waOutreach.section}::${pKey}`;
     const isCustomEdited = Object.prototype.hasOwnProperty.call(state.waOutreach.drafts, draftKey);
-    const noDraftSection = state.waOutreach.section !== "below1800";
+    const noDraftSection = !isWaCoachingSection(state.waOutreach.section);
 
     compEl.innerHTML = `
       <div class="wa-comp-head">
@@ -3374,6 +3931,23 @@
             ${state.waOutreach.phoneEditorOpen ? "Hide Number Entry" : "Edit Number"}
           </button>
           <button id="btn-wa-reset-draft" class="btn btn-ghost btn-xs ${!noDraftSection && isCustomEdited ? "" : "hidden"}" type="button">Reset Default Draft</button>
+        </div>
+      </div>
+
+      <div class="wa-sent-bar">
+        <div class="wa-sent-chips">
+          ${pSentInfo.count
+            ? `<strong>Message Sent:</strong> ${pSentInfo.datesList.map(ev => `
+                <span class="wa-sent-chip" title="WhatsApp sent on ${escHtml(ev.date)}">
+                  <span>${escHtml(formatShortDateName(ev.date))}${ev.date === todayIso ? " (Today)" : ""}</span>
+                  <button class="wf-hist-del" type="button" data-del-comp-wa-date="${escHtml(ev.date)}" title="Remove sent mark for ${escHtml(ev.date)}">&times;</button>
+                </span>
+              `).join("")}`
+            : `<span style="color:#64748b">No WhatsApp message marked as sent yet</span>`}
+        </div>
+        <div class="wa-sent-manual">
+          <input id="wa-manual-sent-date" class="wf-input wa-sent-date-input" type="date" value="${escHtml(todayIso)}" title="Pick date WhatsApp message was sent" />
+          <button id="btn-wa-mark-sent-date" class="btn btn-secondary btn-xs" type="button" title="Log WhatsApp message sent on selected date">Mark Sent</button>
         </div>
       </div>
 
@@ -3433,11 +4007,28 @@
           e.preventDefault();
           return;
         }
-        markWaSent(target);
+        markWaSent(target, null, state.waOutreach.section);
         state.waOutreach.previewRiderId = rid;
-        setTimeout(() => renderWhatsAppOutreach(), 60);
+        setTimeout(() => refreshAfterWaSentChange(target.id), 60);
       });
     });
+
+    compEl.querySelectorAll("[data-del-comp-wa-date]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        removeWaSentDate(previewRider, btn.dataset.delCompWaDate);
+        refreshAfterWaSentChange(previewRider.id);
+      });
+    });
+
+    const manualSentDateInput = document.getElementById("wa-manual-sent-date");
+    const markSentDateBtn = document.getElementById("btn-wa-mark-sent-date");
+    if (markSentDateBtn) {
+      markSentDateBtn.addEventListener("click", () => {
+        const picked = manualSentDateInput?.value || getLocalTodayIso();
+        markWaSent(previewRider, picked, state.waOutreach.section);
+        refreshAfterWaSentChange(previewRider.id);
+      });
+    }
 
     const togglePhoneCompBtn = document.getElementById("btn-composer-toggle-phone");
     if (togglePhoneCompBtn) {
@@ -3497,15 +4088,15 @@
           e.preventDefault();
           return;
         }
-        markWaSent(previewRider);
-        setTimeout(() => renderWhatsAppOutreach(), 60);
+        markWaSent(previewRider, null, state.waOutreach.section);
+        setTimeout(() => refreshAfterWaSentChange(previewRider.id), 60);
       });
     }
 
     if (resetDraftBtn) {
       resetDraftBtn.addEventListener("click", () => {
         delete state.waOutreach.drafts[draftKey];
-        const curActive = state.allRiders.find(x => x.id === state.selectedRiderId);
+        const curActive = findRiderInList(getRiderScorecardScope().riders, state.selectedRiderId);
         if (curActive) updateActiveRiderWhatsAppButton(curActive);
         renderWhatsAppOutreach();
       });
@@ -3530,6 +4121,8 @@
     if (openScorecardBtn) {
       openScorecardBtn.addEventListener("click", () => {
         state.selectedRiderId = previewRider.id;
+        const sel = document.getElementById("rider-select");
+        if (sel && Array.from(sel.options).some(o => o.value === previewRider.id)) sel.value = previewRider.id;
         renderRiderScorecard();
         document.getElementById("rider-scorecard-content")?.scrollIntoView({ behavior: "smooth", block: "start" });
       });
@@ -3538,7 +4131,8 @@
 
   function renderRiderScorecard() {
     const container = document.getElementById("rider-scorecard-content");
-    const r = state.allRiders.find(x => x.id === state.selectedRiderId);
+    const scope = getRiderScorecardScope();
+    const r = findRiderInList(scope.riders, state.selectedRiderId);
     if (!r) {
       updateActiveRiderWhatsAppButton(null);
       renderWhatsAppOutreach();
@@ -3556,7 +4150,7 @@
       btn.classList.toggle("active", btn.dataset.queueRider === r.id);
     });
 
-    const fleetSummary = computeFleetSummary(state.allRiders);
+    const fleetSummary = computeFleetSummary(scope.riders);
     const cls = classifyRider(r, fleetSummary);
     const actAvg = fleetSummary.activeMeans;
     const compareSnap = getCompareSnapshot();
@@ -3601,7 +4195,11 @@
       return html;
     };
 
-    const radarSvg = buildRiderRadarSVG(r, fleetSummary);
+    const radarSvg = buildRiderRadarSVG(r, fleetSummary, scope);
+
+    const sentInfo = getRiderWaSentInfo(r);
+    const sentDatesSummary = sentInfo.datesList.map(ev => formatShortDateName(ev.date)).join(", ");
+    const sentDatesFull = sentInfo.datesList.map(ev => ev.date).join(", ");
 
     // Period Comparison Delta Cards
     const otherSnaps = state.snapshots.filter(s => s.id !== state.primarySnapshotId);
@@ -3628,6 +4226,9 @@
                 : `<span class="pill pill-neutral">Zero Avg (NPR 0)</span>`}
               <span class="pill ${cls.cls}">${escHtml(cls.label)}</span>
               ${r.hasAttention ? `<span class="pill pill-bad">Needs Attention</span>` : `<span class="pill pill-ok">Clean</span>`}
+              ${sentInfo.count
+                ? `<span class="pill ${sentInfo.sentToday ? "pill-ok" : "pill-wa-past"}" title="WhatsApp message sent on: ${escHtml(sentDatesFull)}">Message Sent · ${escHtml(formatShortDateName(sentInfo.latestDate))}${sentInfo.sentToday ? " (Today)" : ""}${sentInfo.count > 1 ? ` (${sentInfo.count}d)` : ""}</span>`
+                : ""}
             </div>
             <div class="rider-meta-row">
               <span><strong>Phone:</strong> ${escHtml(r.phone)}</span>
@@ -3646,14 +4247,33 @@
           </div>
           <div class="rank-box">
             <span>Daily Cash Rank</span>
-            <strong>#${r.rankDailyCash} <small style="font-size:11px;font-weight:500;color:#64748b">/ ${state.allRiders.length}</small></strong>
+            <strong>#${r.rankDailyCash} <small style="font-size:11px;font-weight:500;color:#64748b">/ ${scope.riders.length}</small></strong>
           </div>
           <div class="rank-box">
             <span>Total Cash Rank</span>
-            <strong>#${r.rankTotalCash} <small style="font-size:11px;font-weight:500;color:#64748b">/ ${state.allRiders.length}</small></strong>
+            <strong>#${r.rankTotalCash} <small style="font-size:11px;font-weight:500;color:#64748b">/ ${scope.riders.length}</small></strong>
           </div>
         </div>
       </div>
+
+      ${r.hasTimeTelemetry ? `
+        <div class="time-gate-bar ${r.isOutsideFlagged ? "is-flagged" : ""}">
+          <div>
+            <strong>Gate &amp; Time Check:</strong>
+            Exit: <strong>${escHtml(r.exitTime || "—")}</strong> ·
+            Entry: <strong>${escHtml(r.entryTime || "—")}</strong> ·
+            Hrs Outside: <strong>${r.hrsOutside !== null ? `${fmtNum(r.hrsOutside, 1)}h` : "—"}</strong> ·
+            Working (Online): <strong>${fmtNum(r.onlineHours, 1)}h</strong> ·
+            Diff: <strong style="color:${r.isOutsideFlagged ? "#dc2626" : r.outsideDiff > 0 ? "#d97706" : "#059669"}">${r.outsideDiff !== null ? `${r.outsideDiff >= 0 ? "+" : ""}${fmtNum(r.outsideDiff, 1)}h` : "—"}</strong>
+            ${r.gateDays > 1 && r.avgOutsideDiffPerDay !== null ? ` (<span style="color:#475569">${r.avgOutsideDiffPerDay >= 0 ? "+" : ""}${fmtNum(r.avgOutsideDiffPerDay, 1)}h/gate day avg</span>)` : ""}
+          </div>
+          <div>
+            ${r.isOutsideFlagged
+              ? `<span class="pill pill-bad">Flagged: Hrs Outside &gt; Working by &gt;2h${r.flaggedOutsideDays > 1 ? ` (${r.flaggedOutsideDays}d)` : ""}</span>`
+              : `<span class="pill pill-ok">Within 2h Tolerance</span>`}
+          </div>
+        </div>
+      ` : ""}
 
       <!-- Persistent Workforce Status Controls -->
       <div class="workforce-bar no-print ${r.workStatus === "resigned" ? "is-resigned" : r.workStatus === "leave" ? "is-leave" : (r.workStatusHasRecord || r.workStatusNote || r.workStatusDate) ? "is-working-saved" : ""}">
@@ -3713,15 +4333,16 @@
           <div>
             <h3>Historical Period Comparison &amp; Performance Trend</h3>
             <p class="panel-sub">
-              Comparing <strong>${escHtml(state.metadata.period)} (${state.metadata.windowDays}d)</strong>
+              Comparing <strong>${escHtml(scope.periodLabel)} (${scope.windowDays}d)</strong>
               vs. <strong>${compareSnap ? `${escHtml(compareSnap.label)} (${escHtml(compareSnap.metadata.period)})` : "None"}</strong>
               ${compareRider ? ` · Tier Shift: <strong>${escHtml(compareRider.cashTierLabel)} &rarr; ${escHtml(r.cashTierLabel)}</strong>` : ""}
+              ${sentInfo.count ? ` · <span style="color:#15803d;font-weight:700" title="WhatsApp sent dates: ${escHtml(sentDatesFull)}">Message Sent: ${escHtml(sentDatesSummary)}</span>` : ""}
             </p>
           </div>
           <div class="compare-panel-controls no-print">
-            ${state.customDate.active ? `
+            ${(state.customDate.active || scope.mode === "daily_slice") ? `
               <button id="btn-toggle-full-trend" class="chip ${state.customDate.showFullTrend ? "active" : ""}" type="button" title="Toggle between selected date(s) only and full multi-week trend">
-                ${state.customDate.showFullTrend ? "Showing Full Trend" : "Selected Date Only"}
+                ${state.customDate.showFullTrend ? "Showing Full Trend" : (scope.mode === "daily_slice" ? `Selected ${scope.actualDays}d Only` : "Selected Date Only")}
               </button>
             ` : ""}
             <select id="compare-snapshot-select" title="Choose comparison snapshot period">
@@ -3863,6 +4484,7 @@
           </div>
         </div>
       </section>
+      ${buildRiderFuelCardHtml(r, scope)}
     `;
 
     // Render SVG Trend Line Chart with live DOM tooltip bindings
@@ -3870,13 +4492,21 @@
     const trendNotesEl = document.getElementById("rider-trend-notes-strip");
     if (trendWrap) {
       trendWrap.innerHTML = "";
-      const svgEl = buildTrendLineSVGElement(r, state.trendMetric);
+      const svgEl = buildTrendLineSVGElement(r, state.trendMetric, scope);
       if (typeof svgEl === "string") trendWrap.innerHTML = svgEl;
       else trendWrap.appendChild(svgEl);
     }
     if (trendNotesEl) {
-      const hist = r.workStatusHistory || [];
-      if (!hist.length) {
+      const workHist = (r.workStatusHistory || []).map(ev => ({ ...ev, kind: "work" }));
+      const waHist = sentInfo.datesList.map(ev => ({
+        kind: "wa_sent",
+        status: "wa_sent",
+        effectiveDate: ev.date,
+        section: ev.section || "",
+        note: ev.section ? `WhatsApp outreach (${getWaSectionShortLabel(ev.section)})` : "WhatsApp outreach"
+      }));
+      const combinedHist = [...workHist, ...waHist].sort((a, b) => (a.effectiveDate || "").localeCompare(b.effectiveDate || ""));
+      if (!combinedHist.length) {
         trendNotesEl.innerHTML = "";
       } else {
         const plottedRanges = (() => {
@@ -3885,9 +4515,20 @@
           const list = useDaily ? dailySnaps : state.snapshots;
           return list.map(s => ({ s: s.metadata.startDate, e: s.metadata.endDate }));
         })();
-        trendNotesEl.innerHTML = hist.map(ev => {
-          const stMeta = WORK_STATUS_META[ev.status] || WORK_STATUS_META.working;
+        trendNotesEl.innerHTML = combinedHist.map(ev => {
           const onChart = plottedRanges.some(rng => rng.s && rng.e && ev.effectiveDate >= rng.s && ev.effectiveDate <= rng.e);
+          if (ev.kind === "wa_sent") {
+            return `
+              <div class="trend-note-chip is-wa-sent">
+                <span class="pill pill-wa-sent" style="padding:1px 6px;font-size:10px">Message Sent</span>
+                <strong>${escHtml(ev.effectiveDate)}</strong>
+                <span>${escHtml(formatShortDateName(ev.effectiveDate))} · ${escHtml(ev.note)}</span>
+                ${onChart ? `<span style="font-size:10px;color:#64748b">(Pinned on chart)</span>` : `<span style="font-size:10px;color:#64748b">(Outside current CSV dates)</span>`}
+                <button class="wf-hist-del no-print" type="button" data-del-wa-date="${escHtml(ev.effectiveDate)}" title="Remove sent log for ${escHtml(ev.effectiveDate)}">&times;</button>
+              </div>
+            `;
+          }
+          const stMeta = WORK_STATUS_META[ev.status] || WORK_STATUS_META.working;
           const lbl = ev.status === "working" ? "Note" : stMeta.label;
           return `
             <div class="trend-note-chip is-${escHtml(ev.status)}">
@@ -3898,8 +4539,25 @@
             </div>
           `;
         }).join("");
+        trendNotesEl.querySelectorAll("[data-del-wa-date]").forEach(btn => {
+          btn.addEventListener("click", e => {
+            e.stopPropagation();
+            removeWaSentDate(r, btn.dataset.delWaDate);
+            refreshAfterWaSentChange(r.id);
+          });
+        });
       }
     }
+
+    document.querySelectorAll("[data-rider-cost-toggle]").forEach(chk => {
+      chk.addEventListener("change", () => {
+        if (chk.dataset.riderCostToggle === "cash") state.costPrefs.includeCash = chk.checked;
+        if (chk.dataset.riderCostToggle === "bonus") state.costPrefs.includeBonus = chk.checked;
+        saveFuelPrefs();
+        renderRiderScorecard();
+        renderCostTab(state.filteredRiders);
+      });
+    });
 
     // Bind dynamic comparison & trend controls inside rendered panel
     const cmpSel = document.getElementById("compare-snapshot-select");
@@ -4001,7 +4659,7 @@
     });
   }
 
-  function buildTrendLineSVGElement(r, metricKey) {
+  function buildTrendLineSVGElement(r, metricKey, scope = null) {
     const dailySnaps = getDailySnapshots();
     const activePrimary = getPrimarySnapshot();
     const useDailySeries = dailySnaps.length >= 2 && (
@@ -4018,7 +4676,14 @@
           const kb = `${b.metadata.endDate || ""}_${String(b.metadata.windowDays).padStart(2, "0")}`;
           return ka.localeCompare(kb);
         });
-    if (state.customDate.active && !state.customDate.showFullTrend && state.customDate.from && state.customDate.to) {
+    if (scope?.mode === "daily_slice" && !state.customDate.showFullTrend && scope.startDate && scope.endDate) {
+      const scoped = snaps.filter(s =>
+        s.metadata.startDate && s.metadata.endDate
+        && s.metadata.startDate >= scope.startDate
+        && s.metadata.endDate <= scope.endDate
+      );
+      if (scoped.length) snaps = scoped;
+    } else if (state.customDate.active && !state.customDate.showFullTrend && state.customDate.from && state.customDate.to) {
       const scoped = snaps.filter(s =>
         s.metadata.startDate && s.metadata.endDate
         && s.metadata.startDate >= state.customDate.from
@@ -4036,6 +4701,14 @@
     }[metricKey] || { label: "Avg Daily Cash (NPR/d)", fmt: v => fmtNPR(v, 0), decimals: 0 };
 
     const historyList = r.workStatusHistory || [];
+    const waSentList = getRiderWaSentHistory(r).map(ev => ({
+      kind: "wa_sent",
+      status: "wa_sent",
+      effectiveDate: ev.date,
+      at: ev.at || "",
+      section: ev.section || "",
+      note: `WhatsApp message sent (${formatShortDateName(ev.date)})`
+    }));
     const points = snaps.map(snap => {
       const match = findRiderInSnapshot(snap, r);
       const fleetVal = metricKey === "cashPerHour"
@@ -4045,10 +4718,14 @@
           : (snap.summary.activeMeans[metricKey] ?? 0);
       const sDate = snap.metadata.startDate || "";
       const eDate = snap.metadata.endDate || "";
-      const annotations = (sDate && eDate)
-        ? historyList.filter(ev => ev.effectiveDate >= sDate && ev.effectiveDate <= eDate)
+      const workAnnotations = (sDate && eDate)
+        ? historyList.filter(ev => ev.effectiveDate >= sDate && ev.effectiveDate <= eDate).map(ev => ({ ...ev, kind: "work" }))
         : [];
-      return { snap, match, riderVal: match ? (match[metricKey] ?? 0) : null, fleetVal, annotations };
+      const waAnnotations = (sDate && eDate)
+        ? waSentList.filter(ev => ev.effectiveDate >= sDate && ev.effectiveDate <= eDate)
+        : [];
+      const annotations = [...workAnnotations, ...waAnnotations];
+      return { snap, match, riderVal: match ? (match[metricKey] ?? 0) : null, fleetVal, workAnnotations, waAnnotations, annotations };
     });
 
     const validRiderVals = points.map(p => p.riderVal).filter(v => v !== null);
@@ -4056,7 +4733,9 @@
       return `<p class="muted-note">No historical points available for this rider.</p>`;
     }
 
-    const hasAnnotations = points.some(p => p.annotations.length > 0);
+    const hasWorkAnnotations = points.some(p => p.workAnnotations.length > 0);
+    const hasWaAnnotations = points.some(p => p.waAnnotations.length > 0);
+    const hasAnnotations = hasWorkAnnotations || hasWaAnnotations;
     const width = 880, height = hasAnnotations ? 318 : 275;
     const padL = 68, padR = 96, padT = hasAnnotations ? 38 : 28, padB = hasAnnotations ? 52 : 46;
     const plotW = width - padL - padR;
@@ -4155,7 +4834,8 @@
     const annoMetaMap = {
       resigned: { stroke: "#b91c1c", bg: "#fef2f2", border: "#fca5a5", short: "Resigned" },
       leave: { stroke: "#b45309", bg: "#fffbeb", border: "#fcd34d", short: "On Leave" },
-      working: { stroke: "#6d28d9", bg: "#f5f3ff", border: "#c4b5fd", short: "Note" }
+      working: { stroke: "#6d28d9", bg: "#f5f3ff", border: "#c4b5fd", short: "Note" },
+      wa_sent: { stroke: "#15803d", bg: "#dcfce7", border: "#86efac", short: "Msg Sent" }
     };
     const placedBoxes = [];
     const annotationTargets = [];
@@ -4164,7 +4844,9 @@
       const x = xPos(i);
       const isPrimary = p.snap.id === state.primarySnapshotId;
       const isComp = p.snap.id === state.compareSnapshotId;
-      const primaryEv = p.annotations.length ? p.annotations[p.annotations.length - 1] : null;
+      const primaryWorkEv = p.workAnnotations.length ? p.workAnnotations[p.workAnnotations.length - 1] : null;
+      const primaryWaEv = p.waAnnotations.length ? p.waAnnotations[p.waAnnotations.length - 1] : null;
+      const primaryEv = primaryWorkEv || primaryWaEv;
       const evStyle = primaryEv ? (annoMetaMap[primaryEv.status] || annoMetaMap.working) : null;
 
       if (primaryEv) {
@@ -4191,15 +4873,19 @@
       subLbl.setAttribute("text-anchor", "middle"); subLbl.setAttribute("font-size", "9.5");
       subLbl.setAttribute("fill", evStyle ? evStyle.stroke : "#64748b");
       subLbl.setAttribute("font-weight", primaryEv ? "700" : "400");
-      subLbl.textContent = primaryEv
-        ? (primaryEv.status === "working" ? "Note" : evStyle.short)
-        : isPrimary
-          ? "Current"
-          : isComp
-            ? "Compare"
-            : p.snap.isDaily
-              ? (p.snap.metadata.startDate ? p.snap.metadata.startDate.slice(5) : "")
-              : p.snap.metadata.period.slice(5);
+      subLbl.textContent = primaryWorkEv && primaryWaEv
+        ? `${primaryWorkEv.status === "working" ? "Note" : evStyle.short} + WA`
+        : primaryWaEv
+          ? "Msg Sent"
+          : primaryWorkEv
+            ? (primaryWorkEv.status === "working" ? "Note" : evStyle.short)
+            : isPrimary
+              ? "Current"
+              : isComp
+                ? "Compare"
+                : p.snap.isDaily
+                  ? (p.snap.metadata.startDate ? p.snap.metadata.startDate.slice(5) : "")
+                  : p.snap.metadata.period.slice(5);
       svg.appendChild(subLbl);
 
       const dotY = p.riderVal !== null ? yPos(p.riderVal) : yPos(0);
@@ -4238,6 +4924,14 @@
           evRing.setAttribute("stroke-width", "2");
           g.appendChild(evRing);
         }
+        if (primaryWorkEv && primaryWaEv) {
+          const waRing = document.createElementNS(svgNS, "circle");
+          waRing.setAttribute("cx", x); waRing.setAttribute("cy", y); waRing.setAttribute("r", 11.5);
+          waRing.setAttribute("fill", "none"); waRing.setAttribute("stroke", annoMetaMap.wa_sent.stroke);
+          waRing.setAttribute("stroke-width", "1.6");
+          waRing.setAttribute("stroke-dasharray", "3,2");
+          g.appendChild(waRing);
+        }
 
         const c = document.createElementNS(svgNS, "circle");
         c.setAttribute("cx", x); c.setAttribute("cy", y); c.setAttribute("r", isPrimary ? 5.5 : 4.5);
@@ -4273,6 +4967,9 @@
         const annoTooltipHtml = p.annotations.length
           ? `<div style="margin-top:6px;padding-top:5px;border-top:1px solid rgba(255,255,255,0.2)">
                ${p.annotations.map(ev => {
+                 if (ev.kind === "wa_sent") {
+                   return `<div style="margin-top:2px"><strong style="color:#86efac">${escHtml(ev.effectiveDate)} · WhatsApp Message Sent</strong></div>`;
+                 }
                  const m = WORK_STATUS_META[ev.status] || WORK_STATUS_META.working;
                  return `<div style="margin-top:2px"><strong style="color:#fde68a">${escHtml(ev.effectiveDate)} · ${escHtml(m.label)}</strong>${ev.note ? `: ${escHtml(ev.note)}` : ""}</div>`;
                }).join("")}
@@ -4292,8 +4989,40 @@
         svg.appendChild(g);
       }
 
-      if (primaryEv) {
-        annotationTargets.push({ p, i, x, dotY, primaryEv, evStyle });
+      let drewMissDot = false;
+      if (primaryWorkEv) {
+        const workStyle = annoMetaMap[primaryWorkEv.status] || annoMetaMap.working;
+        const prefix = primaryWorkEv.status === "working" ? (primaryWorkEv.note ? "" : "Working") : (primaryWorkEv.note ? `${workStyle.short}: ` : workStyle.short);
+        const rawText = `${prefix}${primaryWorkEv.note || ""}${p.workAnnotations.length > 1 ? ` (+${p.workAnnotations.length - 1})` : ""}`;
+        annotationTargets.push({
+          p,
+          x,
+          dotY,
+          evStyle: workStyle,
+          evList: p.workAnnotations,
+          rawText,
+          title: `Manual Status / Note · ${p.snap.metadata.period}`,
+          drawMissDot: p.riderVal === null && !drewMissDot
+        });
+        drewMissDot = true;
+      }
+      if (primaryWaEv) {
+        const waStyle = annoMetaMap.wa_sent;
+        const shortDt = formatShortDateName(primaryWaEv.effectiveDate);
+        const rawText = p.waAnnotations.length === 1
+          ? `Msg Sent · ${shortDt}`
+          : `Msg Sent (${p.waAnnotations.length}): ${shortDt}`;
+        annotationTargets.push({
+          p,
+          x,
+          dotY,
+          evStyle: waStyle,
+          evList: p.waAnnotations,
+          rawText,
+          title: `WhatsApp Message Sent · ${p.snap.metadata.period}`,
+          drawMissDot: p.riderVal === null && !drewMissDot
+        });
+        drewMissDot = true;
       }
     });
 
@@ -4303,9 +5032,7 @@
       || a.y + a.h + pad <= b.y || b.y + b.h + pad <= a.y
     );
 
-    annotationTargets.forEach(({ p, x, dotY, primaryEv, evStyle }) => {
-      const prefix = primaryEv.status === "working" ? (primaryEv.note ? "" : "Working") : (primaryEv.note ? `${evStyle.short}: ` : evStyle.short);
-      const rawText = `${prefix}${primaryEv.note || ""}${p.annotations.length > 1 ? ` (+${p.annotations.length - 1})` : ""}`;
+    annotationTargets.forEach(({ p, x, dotY, evStyle, evList, rawText, title, drawMissDot }) => {
       const shortText = rawText.length > 22 ? rawText.slice(0, 21) + "…" : rawText;
       const boxW = Math.min(168, Math.max(54, shortText.length * 6.1 + 14));
       const boxH = 19;
@@ -4346,7 +5073,7 @@
       stem.setAttribute("stroke-dasharray", "3,2");
       cg.appendChild(stem);
 
-      if (p.riderVal === null) {
+      if (drawMissDot) {
         const missDot = document.createElementNS(svgNS, "circle");
         missDot.setAttribute("cx", x); missDot.setAttribute("cy", dotY); missDot.setAttribute("r", 4.5);
         missDot.setAttribute("fill", evStyle.stroke); missDot.setAttribute("stroke", "#fff"); missDot.setAttribute("stroke-width", "1.5");
@@ -4372,8 +5099,11 @@
       cg.appendChild(txt);
 
       bindTooltip(cg, () => `
-        <div class="tt-title">Manual Status / Note · ${escHtml(p.snap.metadata.period)}</div>
-        ${p.annotations.map(ev => {
+        <div class="tt-title">${escHtml(title)}</div>
+        ${evList.map(ev => {
+          if (ev.kind === "wa_sent") {
+            return `<div class="tt-row"><span>${escHtml(ev.effectiveDate)}:</span><strong>WhatsApp Message Sent${ev.section ? ` (${escHtml(getWaSectionShortLabel(ev.section))})` : ""}</strong></div>`;
+          }
           const evMeta = WORK_STATUS_META[ev.status] || WORK_STATUS_META.working;
           return `<div class="tt-row"><span>${escHtml(ev.effectiveDate)} (${escHtml(evMeta.label)}):</span><strong>${escHtml(ev.note || "No note text")}</strong></div>`;
         }).join("")}
@@ -4382,9 +5112,14 @@
       svg.appendChild(cg);
     });
 
-    const legendAnnoHtml = hasAnnotations
+    const legendWorkHtml = hasWorkAnnotations
       ? `<rect x="${padL + 298}" y="5" width="12" height="12" rx="3" fill="#f5f3ff" stroke="#6d28d9" stroke-width="1.2"></rect>
-         <text x="${padL + 315}" y="15" font-size="10.5" font-weight="700" fill="#6d28d9">Saved Status / Note on Date</text>`
+         <text x="${padL + 315}" y="15" font-size="10.5" font-weight="700" fill="#6d28d9">Saved Status / Note</text>`
+      : "";
+    const waLegendOffset = hasWorkAnnotations ? 448 : 298;
+    const legendWaHtml = hasWaAnnotations
+      ? `<rect x="${padL + waLegendOffset}" y="5" width="12" height="12" rx="3" fill="#dcfce7" stroke="#15803d" stroke-width="1.2"></rect>
+         <text x="${padL + waLegendOffset + 17}" y="15" font-size="10.5" font-weight="700" fill="#15803d">WhatsApp Message Sent</text>`
       : "";
 
     svg.insertAdjacentHTML("beforeend", `
@@ -4392,20 +5127,23 @@
       <text x="${padL + 23}" y="15" font-size="10.5" font-weight="700" fill="#0f172a">${escHtml(r.rider)}</text>
       <line x1="${padL + 165}" y1="12" x2="${padL + 183}" y2="12" stroke="#64748b" stroke-width="1.8" stroke-dasharray="5,4"></line>
       <text x="${padL + 188}" y="15" font-size="10.5" font-weight="600" fill="#64748b">Fleet Active Avg</text>
-      ${legendAnnoHtml}
+      ${legendWorkHtml}
+      ${legendWaHtml}
     `);
 
     return svg;
   }
 
-  function buildRiderRadarSVG(r, summary) {
+  function buildRiderRadarSVG(r, summary, scope = null) {
+    const scopePool = scope?.riders || state.allRiders;
+    const targetMaxRef = Math.max(scope?.windowDays ? scope.windowDays * 3 : 3, ...scopePool.map(x => x.totalTargetHits || 0));
     const axes = [
       { label: "Daily Cash", val: r.avgDailyCash, avg: summary.activeMeans.avgDailyCash, max: summary.maxs.avgDailyCash },
       { label: "Rides/Day", val: r.avgRidesPerDay, avg: summary.activeMeans.avgRidesPerDay, max: summary.maxs.avgRidesPerDay },
       { label: "Online Hrs", val: r.onlineHours, avg: summary.activeMeans.onlineHours, max: summary.maxs.onlineHours },
       { label: "NPR / Hr", val: r.cashPerHour, avg: summary.fleetCashPerHour, max: summary.maxs.cashPerHour },
       { label: "Avg Fare", val: r.avgFare, avg: summary.fleetAvgFare, max: summary.maxs.avgFare },
-      { label: "Targets Hit", val: r.totalTargetHits, avg: summary.activeMeans.totalTargetHits || 2.3, max: Math.max(10, ...state.allRiders.map(x => x.totalTargetHits)) }
+      { label: "Targets Hit", val: r.totalTargetHits, avg: summary.activeMeans.totalTargetHits || 1, max: targetMaxRef }
     ];
 
     const cx = 215, cy = 165, radius = 92;
@@ -4775,14 +5513,19 @@
       }
       if (v === null || v === undefined || v === "") return `<span style="color:#94a3b8">—</span>`;
       if (key === "rider") return `<strong>${escHtml(v)}</strong>`;
+      if (key === "vehicleType") return v ? `<span class="pill pill-neutral" style="text-transform:capitalize">${escHtml(v)}</span>` : `<span style="color:#94a3b8">—</span>`;
       if (key === "bikeDisplay") return r.isUnlisted ? `<span class="pill pill-warn">Unlisted</span>` : `<code>${escHtml(v)}</code>`;
       if (key === "cashTierLabel") return `<span class="pill ${r.cashTierObj.pillCls}">${escHtml(v)}</span>`;
+      if (key === "outsideDiff") {
+        const clsDiff = r.isOutsideFlagged ? "pill-bad" : v > 0 ? "pill-warn" : "pill-ok";
+        return `<span class="pill ${clsDiff}">${v >= 0 ? "+" : ""}${fmtNum(v, 1)}h</span>`;
+      }
       if (key === "needsAttention") return v ? `<span style="color:#b91c1c">${escHtml(v)}</span>` : `<span class="pill pill-ok">Clean</span>`;
-      if (["cash", "bonus", "totalCash", "avgDailyCash", "avgDailyBonus", "avgDailyTotalCash", "avgFare", "fares", "faresPerWindowDay", "cashPerHour", "cashPerKm"].includes(key)) {
+      if (["cash", "bonus", "totalCash", "avgDailyCash", "avgDailyBonus", "avgDailyTotalCash", "avgFare", "fares", "faresPerWindowDay", "cashPerHour", "outsideCashPerHour", "cashPerKm"].includes(key)) {
         return fmtNum(v, key === "cash" || key === "fares" ? 0 : 2);
       }
       if (["acceptanceRate", "completedRate", "onlineOrdersPct", "utilization"].includes(key)) return fmtNum(v, 1) + "%";
-      if (["avgRidesPerDay", "onlineHours", "avgDailyOnlineHours", "kilometers", "avgDailyKm", "ridesPerHour", "kmPerRide"].includes(key)) return fmtNum(v, 1);
+      if (["avgRidesPerDay", "onlineHours", "avgDailyOnlineHours", "hrsOutside", "kilometers", "avgDailyKm", "ridesPerHour", "kmPerRide"].includes(key)) return fmtNum(v, 1);
       return escHtml(v);
     };
 
@@ -4862,6 +5605,2633 @@
   }
 
   // =========================================================================
+  // 11B. FUEL LOG PARSER, BS->AD CONVERTER, NAME MATCHER & COST-REVENUE TAB
+  // =========================================================================
+  const BS_CALENDAR = {
+    2080: { adStart: "2023-04-14", months: [31, 32, 31, 32, 31, 30, 30, 30, 29, 29, 30, 30] },
+    2081: { adStart: "2024-04-13", months: [31, 32, 31, 32, 31, 30, 30, 30, 29, 30, 29, 31] },
+    2082: { adStart: "2025-04-14", months: [31, 31, 32, 32, 31, 30, 30, 29, 30, 29, 30, 30] },
+    2083: { adStart: "2026-04-14", months: [31, 31, 32, 31, 31, 31, 30, 29, 30, 29, 30, 30] },
+    2084: { adStart: "2027-04-14", months: [31, 32, 31, 32, 31, 30, 30, 30, 29, 29, 30, 31] }
+  };
+
+  function bsToAdIso(bsIso) {
+    const m = String(bsIso || "").trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (!m) return "";
+    const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+    const cfg = BS_CALENDAR[y];
+    if (!cfg || mo < 1 || mo > 12 || d < 1 || d > cfg.months[mo - 1]) return "";
+    let offset = d - 1;
+    for (let i = 0; i < mo - 1; i++) offset += cfg.months[i];
+    return addDaysIso(cfg.adStart, offset);
+  }
+
+  function loadFuelDataFromStorage() {
+    try {
+      const rawLogs = localStorage.getItem(FUEL_LOGS_STORAGE_KEY);
+      if (rawLogs) {
+        const parsed = JSON.parse(rawLogs);
+        if (parsed && Array.isArray(parsed.entries)) {
+          state.fuelLogs = parsed;
+        }
+      }
+      const rawMaps = localStorage.getItem(FUEL_MAPPINGS_STORAGE_KEY);
+      if (rawMaps) {
+        const parsed = JSON.parse(rawMaps);
+        if (parsed && typeof parsed === "object") state.fuelMappings = parsed;
+      }
+      const rawPrefs = localStorage.getItem(FUEL_PREFS_STORAGE_KEY);
+      if (rawPrefs) {
+        const parsed = JSON.parse(rawPrefs);
+        if (parsed && typeof parsed === "object") {
+          state.costPrefs = { ...state.costPrefs, ...parsed };
+        }
+      }
+    } catch {
+      // Ignore storage error
+    }
+  }
+
+  function saveFuelPrefs() {
+    try {
+      localStorage.setItem(FUEL_PREFS_STORAGE_KEY, JSON.stringify({
+        includeCash: Boolean(state.costPrefs.includeCash),
+        includeBonus: Boolean(state.costPrefs.includeBonus),
+        dateScope: state.costPrefs.dateScope
+      }));
+    } catch {
+      // Ignore storage error
+    }
+  }
+
+  function saveFuelLogsToStorage() {
+    try {
+      localStorage.setItem(FUEL_LOGS_STORAGE_KEY, JSON.stringify(state.fuelLogs));
+    } catch {
+      // Ignore storage error
+    }
+    if (state.hasFuelApi && window.location.protocol.startsWith("http")) {
+      fetch("/api/fuel-log", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fuelLogs: state.fuelLogs })
+      }).catch(() => {});
+    }
+  }
+
+  function saveFuelMappingsToStorage() {
+    try {
+      localStorage.setItem(FUEL_MAPPINGS_STORAGE_KEY, JSON.stringify(state.fuelMappings));
+    } catch {
+      // Ignore storage error
+    }
+    if (state.hasFuelApi && window.location.protocol.startsWith("http")) {
+      fetch("/api/fuel-mappings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fuelMappings: state.fuelMappings })
+      }).catch(() => {});
+    }
+  }
+
+  async function syncFuelWithServer() {
+    if (!window.location.protocol.startsWith("http")) return;
+    try {
+      const hResp = await fetch("/api/health", { cache: "no-store" });
+      if (!hResp.ok) return;
+      const health = await hResp.json();
+      state.hasFuelApi = Boolean(health?.hasFuelApi);
+      if (!state.hasFuelApi) return;
+
+      const resp = await fetch("/api/fuel-log", { cache: "no-store" });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      const srvLogs = data?.fuelLogs;
+      const srvMaps = data?.fuelMappings;
+
+      if (srvLogs && Array.isArray(srvLogs.entries) && srvLogs.entries.length) {
+        if (!state.fuelLogs.entries.length || (srvLogs.updatedAt || "") >= (state.fuelLogs.updatedAt || "")) {
+          state.fuelLogs = srvLogs;
+          try { localStorage.setItem(FUEL_LOGS_STORAGE_KEY, JSON.stringify(srvLogs)); } catch {}
+        } else {
+          saveFuelLogsToStorage();
+        }
+      } else if (state.fuelLogs.entries.length) {
+        saveFuelLogsToStorage();
+      }
+
+      if (srvMaps && typeof srvMaps === "object") {
+        const merged = { ...srvMaps };
+        let changed = false;
+        Object.entries(state.fuelMappings).forEach(([k, loc]) => {
+          const sRec = merged[k];
+          if (!sRec || (loc?.updatedAt || "") > (sRec?.updatedAt || "")) {
+            merged[k] = loc;
+            changed = true;
+          }
+        });
+        state.fuelMappings = merged;
+        try { localStorage.setItem(FUEL_MAPPINGS_STORAGE_KEY, JSON.stringify(merged)); } catch {}
+        if (changed) saveFuelMappingsToStorage();
+      }
+    } catch {
+      // Older server instance fallback: localStorage continues seamlessly
+    }
+  }
+
+  function colLettersToIdx(ref) {
+    const letters = String(ref || "").replace(/[^A-Za-z]/g, "").toUpperCase();
+    let idx = 0;
+    for (let i = 0; i < letters.length; i++) {
+      idx = idx * 26 + (letters.charCodeAt(i) - 64);
+    }
+    return Math.max(0, idx - 1);
+  }
+
+  function excelSerialToIso(valStr) {
+    const num = Number(valStr);
+    if (!Number.isFinite(num) || num < 20000 || num > 100000) return String(valStr || "");
+    const ms = Date.UTC(1899, 11, 30) + Math.round(num) * 86400000;
+    return new Date(ms).toISOString().slice(0, 10);
+  }
+
+  async function parseXlsxBufferJS(arrayBuffer) {
+    const bytes = new Uint8Array(arrayBuffer);
+    const dv = new DataView(arrayBuffer);
+    let eocdOffset = -1;
+    const minOff = Math.max(0, bytes.length - 65558);
+    for (let i = bytes.length - 22; i >= minOff; i--) {
+      if (dv.getUint32(i, true) === 0x06054b50) {
+        eocdOffset = i;
+        break;
+      }
+    }
+    if (eocdOffset < 0) throw new Error("Invalid .xlsx file (missing ZIP directory)");
+
+    const cdCount = dv.getUint16(eocdOffset + 10, true);
+    let cdOffset = dv.getUint32(eocdOffset + 16, true);
+    const decoder = new TextDecoder("utf-8");
+    const entries = new Map();
+
+    for (let i = 0; i < cdCount && cdOffset + 46 <= bytes.length; i++) {
+      if (dv.getUint32(cdOffset, true) !== 0x02014b50) break;
+      const method = dv.getUint16(cdOffset + 10, true);
+      const compSize = dv.getUint32(cdOffset + 20, true);
+      const nameLen = dv.getUint16(cdOffset + 28, true);
+      const extraLen = dv.getUint16(cdOffset + 30, true);
+      const cmtLen = dv.getUint16(cdOffset + 32, true);
+      const localOff = dv.getUint32(cdOffset + 42, true);
+      const name = decoder.decode(bytes.subarray(cdOffset + 46, cdOffset + 46 + nameLen));
+      entries.set(name, { name, method, compSize, localOff });
+      cdOffset += 46 + nameLen + extraLen + cmtLen;
+    }
+
+    const readEntryText = async path => {
+      const ent = entries.get(path);
+      if (!ent) return "";
+      const lNameLen = dv.getUint16(ent.localOff + 26, true);
+      const lExtraLen = dv.getUint16(ent.localOff + 28, true);
+      const dataStart = ent.localOff + 30 + lNameLen + lExtraLen;
+      const slice = bytes.subarray(dataStart, dataStart + ent.compSize);
+      if (ent.method === 0) return decoder.decode(slice);
+      if (ent.method === 8 && typeof DecompressionStream !== "undefined") {
+        const ds = new DecompressionStream("deflate-raw");
+        const outBuf = await new Response(new Blob([slice]).stream().pipeThrough(ds)).arrayBuffer();
+        return decoder.decode(outBuf);
+      }
+      throw new Error(`Unsupported ZIP compression method (${ent.method}) in browser mode`);
+    };
+
+    const domParser = new DOMParser();
+    const sharedStrings = [];
+    const ssXml = await readEntryText("xl/sharedStrings.xml");
+    if (ssXml) {
+      const ssDoc = domParser.parseFromString(ssXml, "application/xml");
+      Array.from(ssDoc.getElementsByTagName("si")).forEach(si => {
+        const tNodes = Array.from(si.getElementsByTagName("t"));
+        sharedStrings.push(tNodes.map(t => t.textContent || "").join(""));
+      });
+    }
+
+    const relsMap = {};
+    const relsXml = await readEntryText("xl/_rels/workbook.xml.rels");
+    if (relsXml) {
+      const relDoc = domParser.parseFromString(relsXml, "application/xml");
+      Array.from(relDoc.getElementsByTagName("Relationship")).forEach(rel => {
+        const id = rel.getAttribute("Id") || "";
+        let target = (rel.getAttribute("Target") || "").replace(/^\/+/, "");
+        if (!target.startsWith("xl/")) target = `xl/${target}`;
+        relsMap[id] = target;
+      });
+    }
+
+    const sheets = [];
+    const wbXml = await readEntryText("xl/workbook.xml");
+    if (wbXml) {
+      const wbDoc = domParser.parseFromString(wbXml, "application/xml");
+      Array.from(wbDoc.getElementsByTagName("sheet")).forEach(sh => {
+        const name = sh.getAttribute("name") || "";
+        const rid = sh.getAttribute("r:id") || sh.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id") || "";
+        const target = relsMap[rid] || "";
+        if (target && entries.has(target)) sheets.push({ name, path: target });
+      });
+    }
+    if (!sheets.length) {
+      Array.from(entries.keys()).filter(k => k.startsWith("xl/worksheets/sheet") && k.endsWith(".xml")).sort().forEach(p => {
+        sheets.push({ name: p, path: p });
+      });
+    }
+
+    sheets.sort((a, b) => {
+      const rank = s => s.name.trim().toLowerCase() === "fuel log" ? 0 : s.name.toLowerCase().includes("fuel") ? 1 : 2;
+      return rank(a) - rank(b);
+    });
+
+    const extractSheetRows = async path => {
+      const xml = await readEntryText(path);
+      const doc = domParser.parseFromString(xml, "application/xml");
+      const rowsOut = [];
+      let dateColIdx = null;
+      Array.from(doc.getElementsByTagName("row")).forEach(rowEl => {
+        const cells = {};
+        let maxCol = -1;
+        Array.from(rowEl.getElementsByTagName("c")).forEach(cEl => {
+          const ref = cEl.getAttribute("r") || "";
+          const cIdx = ref ? colLettersToIdx(ref) : (maxCol + 1);
+          if (cIdx > maxCol) maxCol = cIdx;
+          const cType = cEl.getAttribute("t") || "";
+          let val = "";
+          if (cType === "s") {
+            const vEl = cEl.getElementsByTagName("v")[0];
+            const sIdx = vEl ? Number(vEl.textContent) : -1;
+            val = (sIdx >= 0 && sIdx < sharedStrings.length) ? sharedStrings[sIdx] : "";
+          } else if (cType === "inlineStr") {
+            const tNodes = Array.from(cEl.getElementsByTagName("t"));
+            val = tNodes.map(t => t.textContent || "").join("");
+          } else if (cType !== "e") {
+            const vEl = cEl.getElementsByTagName("v")[0];
+            if (vEl && vEl.textContent !== null) {
+              val = vEl.textContent;
+              if (dateColIdx !== null && cIdx === dateColIdx && (cType === "" || cType === "n")) {
+                val = excelSerialToIso(val);
+              }
+            }
+          }
+          cells[cIdx] = String(val || "").trim();
+        });
+        if (maxCol < 0) return;
+        const dense = [];
+        for (let c = 0; c <= maxCol; c++) dense.push(cells[c] || "");
+        if (dense.some(x => x !== "")) {
+          if (dateColIdx === null && dense.filter(Boolean).length >= 3) {
+            const idx = dense.findIndex(h => {
+              const hl = h.toLowerCase();
+              return hl === "date" || hl.startsWith("date ") || hl.startsWith("date(");
+            });
+            if (idx >= 0) dateColIdx = idx;
+          }
+          rowsOut.push(dense);
+        }
+      });
+      return rowsOut;
+    };
+
+    for (const sh of sheets) {
+      const rows = await extractSheetRows(sh.path);
+      const isFuel = rows.slice(0, 10).some(r => {
+        const j = r.join(" ").toLowerCase();
+        return (j.includes("driver") || j.includes("rider")) && (j.includes("petrol") || j.includes("amount") || j.includes("ticket"));
+      });
+      if (isFuel) return { sheetName: sh.name, rows };
+    }
+    if (sheets.length) return { sheetName: sheets[0].name, rows: await extractSheetRows(sheets[0].path) };
+    throw new Error("No worksheet found inside .xlsx file");
+  }
+
+  function computeFuelOdometerChecks(entries) {
+    entries.forEach(e => { e.kmAnomaly = ""; e.kmDelta = null; });
+    const byVeh = new Map();
+    entries.forEach(e => {
+      if (!e.vehicleDigits || e.currentKm === null) return;
+      if (!byVeh.has(e.vehicleDigits)) byVeh.set(e.vehicleDigits, []);
+      byVeh.get(e.vehicleDigits).push(e);
+    });
+    byVeh.forEach(list => {
+      list.sort((a, b) => (a.dateBs || "").localeCompare(b.dateBs || "") || (a.ticketNum || 0) - (b.ticketNum || 0) || a.rowOrder - b.rowOrder);
+      for (let i = 1; i < list.length; i++) {
+        const prev = list[i - 1];
+        const cur = list[i];
+        const delta = cur.currentKm - prev.currentKm;
+        cur.kmDelta = delta;
+        if (delta < 0) {
+          cur.kmAnomaly = `KM dropped (${fmtNum(prev.currentKm, 1)} → ${fmtNum(cur.currentKm, 1)})`;
+        } else if (delta === 0) {
+          cur.kmAnomaly = `Duplicate KM (${fmtNum(cur.currentKm, 1)})`;
+        } else if (delta > 1500) {
+          cur.kmAnomaly = `Large KM jump (+${fmtNum(delta, 1)} km — check decimal/bike)`;
+        }
+      }
+    });
+  }
+
+  function parseFuelLogMatrix(matrix, fileName, sheetName = "Fuel Log") {
+    if (!Array.isArray(matrix) || matrix.length < 2) {
+      throw new Error("Fuel log appears empty.");
+    }
+    let headerIdx = -1;
+    for (let i = 0; i < Math.min(12, matrix.length); i++) {
+      const joined = matrix[i].join(" ").toLowerCase();
+      if ((joined.includes("driver") || joined.includes("rider")) && (joined.includes("petrol") || joined.includes("litre") || joined.includes("amount") || joined.includes("ticket"))) {
+        headerIdx = i;
+        break;
+      }
+    }
+    if (headerIdx < 0) {
+      throw new Error("Could not locate Fuel Log headers (expected Driver Name, Petrol (L), Amount (Rs), Ticket No.).");
+    }
+
+    const headers = matrix[headerIdx].map(h => String(h || "").trim());
+    const findCol = (...preds) => headers.findIndex(h => {
+      const hl = h.toLowerCase();
+      return preds.some(p => hl.includes(p));
+    });
+
+    const col = {
+      row: findCol("row"),
+      date: findCol("date"),
+      ticket: findCol("ticket"),
+      driver: findCol("driver", "rider name"),
+      vehicle: findCol("vehicle", "bike"),
+      km: findCol("current km", "odometer", "km"),
+      petrol: findCol("petrol", "litre", "liter"),
+      rate: findCol("rate"),
+      amount: findCol("amount"),
+      riderSigned: findCol("rider sign"),
+      attendantSigned: findCol("attendant sign"),
+      notes: findCol("note", "remark")
+    };
+
+    const getCell = (row, idx) => (idx >= 0 && idx < row.length) ? String(row[idx] ?? "").trim() : "";
+
+    // Pre-scan any full BS year (e.g. 2083) so truncated MM-DD rows at the bottom inherit it cleanly
+    let defaultBsYear = 2083;
+    for (let i = headerIdx + 1; i < matrix.length; i++) {
+      const rawD = getCell(matrix[i], col.date);
+      const ym = rawD.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+      if (ym) {
+        defaultBsYear = Number(ym[1]);
+        break;
+      }
+    }
+    let lastBsYear = defaultBsYear;
+
+    const entries = [];
+    let skippedPlaceholders = 0;
+    const dataRows = matrix.slice(headerIdx + 1);
+
+    dataRows.forEach((row, rOffset) => {
+      const rowNumText = getCell(row, col.row);
+      const rawDate = getCell(row, col.date);
+      const rawTicket = getCell(row, col.ticket);
+      const rawDriver = getCell(row, col.driver);
+      const rawVehicle = getCell(row, col.vehicle);
+      const rawKm = getCell(row, col.km);
+      const rawPetrol = getCell(row, col.petrol);
+      const rawRate = getCell(row, col.rate);
+      const rawAmount = getCell(row, col.amount);
+      const rawRiderSign = getCell(row, col.riderSigned).toLowerCase();
+      const rawAttSign = getCell(row, col.attendantSigned).toLowerCase();
+      const rawNotes = getCell(row, col.notes);
+
+      if (rawDriver.toLowerCase() === "total") return;
+
+      const petrolL = parseNum(rawPetrol);
+      const rate = parseNum(rawRate);
+      let amount = parseNum(String(rawAmount).replace(/\*/g, ""));
+      if (amount === null && petrolL !== null && rate !== null) {
+        amount = petrolL * rate;
+      }
+
+      if (!rawDriver && petrolL === null && amount === null) {
+        if (rawTicket) skippedPlaceholders++;
+        return;
+      }
+
+      let dateBs = "";
+      let dateYearInferred = false;
+      const fullDm = rawDate.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+      if (fullDm) {
+        lastBsYear = Number(fullDm[1]);
+        dateBs = `${fullDm[1]}-${String(Number(fullDm[2])).padStart(2, "0")}-${String(Number(fullDm[3])).padStart(2, "0")}`;
+      } else {
+        const shortDm = rawDate.match(/^(\d{1,2})[-/](\d{1,2})$/);
+        if (shortDm) {
+          dateYearInferred = true;
+          dateBs = `${lastBsYear}-${String(Number(shortDm[1])).padStart(2, "0")}-${String(Number(shortDm[2])).padStart(2, "0")}`;
+        }
+      }
+      const dateAd = dateBs ? bsToAdIso(dateBs) : "";
+
+      const driverClean = rawDriver.replace(/\s+/g, " ").trim();
+      const ticketClean = rawTicket.replace(/\s+/g, " ").trim();
+      const ticketNum = parseNum(ticketClean);
+      const vehDigitsMatch = rawVehicle.replace(/\s+/g, "").match(/\d+/g);
+      const vehDigitsAll = vehDigitsMatch ? vehDigitsMatch.join("") : "";
+      const vehicleDigits = vehDigitsAll.length > 4 ? vehDigitsAll.slice(-4) : vehDigitsAll;
+      const currentKm = parseNum(rawKm);
+
+      const normSign = s => {
+        if (!s) return "";
+        if (s.startsWith("y")) return "yes";
+        if (s.startsWith("n")) return "no";
+        return s;
+      };
+
+      const driverKey = normalizeSearch(driverClean);
+      const entryKey = ticketClean
+        ? `t_${ticketClean}`
+        : `r_${dateBs}_${driverKey}_${vehicleDigits}_${amount ?? 0}_${rOffset}`;
+
+      entries.push({
+        entryKey,
+        rowOrder: rOffset,
+        sheetRow: rowNumText,
+        dateBs,
+        dateAd,
+        dateYearInferred,
+        ticketNo: ticketClean,
+        ticketNum,
+        driverRaw: driverClean,
+        driverKey,
+        vehicleRaw: rawVehicle,
+        vehicleDigits,
+        currentKm,
+        petrolL: petrolL ?? 0,
+        rate: rate ?? 0,
+        amount: amount ?? 0,
+        riderSigned: normSign(rawRiderSign),
+        attendantSigned: normSign(rawAttSign),
+        notes: rawNotes,
+        sourceFile: fileName,
+        sourceSheet: sheetName,
+        kmAnomaly: "",
+        kmDelta: null
+      });
+    });
+
+    if (!entries.length) {
+      throw new Error("No populated fuel entries found in Fuel Log.");
+    }
+    return { entries, skippedPlaceholders };
+  }
+
+  function upsertFuelEntries(newEntries, fileName, sheetName) {
+    const map = new Map();
+    (state.fuelLogs.entries || []).forEach(e => {
+      map.set(e.entryKey, e);
+    });
+    newEntries.forEach(e => {
+      map.set(e.entryKey, e);
+    });
+    const merged = Array.from(map.values()).sort((a, b) =>
+      (a.dateBs || "").localeCompare(b.dateBs || "")
+      || (a.ticketNum || 0) - (b.ticketNum || 0)
+      || a.rowOrder - b.rowOrder
+    );
+    computeFuelOdometerChecks(merged);
+
+    const files = Array.isArray(state.fuelLogs.files) ? state.fuelLogs.files.filter(f => f.fileName !== fileName) : [];
+    files.push({ fileName, sheetName, count: newEntries.length, uploadedAt: new Date().toISOString() });
+    state.fuelLogs = {
+      files,
+      entries: merged,
+      updatedAt: new Date().toISOString()
+    };
+    saveFuelLogsToStorage();
+  }
+
+  // ---- Rider Name Normalization & First-Last <-> Last-First Matcher ----
+  const FUEL_WORD_CANON = {
+    budhathoki: "budathoki",
+    abhishek: "abhisek",
+    abishek: "abhisek",
+    bikesh: "bikash",
+    bikosh: "bikash",
+    dipak: "deepak",
+    pradan: "pradhan",
+    pardhan: "pradhan",
+    radhan: "pradhan",
+    sirjal: "sarjal",
+    sanet: "sanit",
+    susil: "sushil",
+    nishan: "nishant",
+    gurg: "gurung"
+  };
+
+  const FUEL_FULL_ALIASES = {
+    "sirjal sherastha": "sarjal shrish"
+  };
+
+  function canonicalFuelWord(w) {
+    const clean = String(w || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    return FUEL_WORD_CANON[clean] || clean;
+  }
+
+  function phoneticFuelWord(w) {
+    return canonicalFuelWord(w)
+      .replace(/ph/g, "f")
+      .replace(/bh/g, "b")
+      .replace(/dh/g, "d")
+      .replace(/th/g, "t")
+      .replace(/sh/g, "s")
+      .replace(/ee/g, "i")
+      .replace(/oo/g, "u")
+      .replace(/aa/g, "a")
+      .replace(/(.)\1+/g, "$1");
+  }
+
+  function levenshteinDist(a, b) {
+    const m = a.length, n = b.length;
+    if (!m) return n;
+    if (!n) return m;
+    const dp = Array.from({ length: m + 1 }, (_, i) => i);
+    for (let j = 1; j <= n; j++) {
+      let prev = dp[0];
+      dp[0] = j;
+      for (let i = 1; i <= m; i++) {
+        const tmp = dp[i];
+        dp[i] = a[i - 1] === b[j - 1] ? prev : 1 + Math.min(prev, dp[i], dp[i - 1]);
+        prev = tmp;
+      }
+    }
+    return dp[m];
+  }
+
+  function tokenizeFuelName(rawName) {
+    const base = normalizeSearch(String(rawName || "").replace(/\./g, " "));
+    const aliased = FUEL_FULL_ALIASES[base] || base;
+    const rawTokens = aliased.split(/\s+/).filter(Boolean).map(canonicalFuelWord).filter(Boolean);
+    const merged = [];
+    for (let i = 0; i < rawTokens.length; i++) {
+      if (rawTokens[i].length === 1 && i + 1 < rawTokens.length && rawTokens[i + 1].length === 1) {
+        merged.push(rawTokens[i] + rawTokens[i + 1]);
+        i++;
+      } else {
+        merged.push(rawTokens[i]);
+      }
+    }
+    return {
+      rawKey: normalizeSearch(rawName),
+      tokens: rawTokens,
+      mergedTokens: merged,
+      sortedSig: [...rawTokens].sort().join("|"),
+      mergedSortedSig: [...merged].sort().join("|"),
+      phoneticSortedSig: [...merged].map(phoneticFuelWord).sort().join("|")
+    };
+  }
+
+  function getBikeSuffix4(bikeStr) {
+    const digits = String(bikeStr || "").replace(/\D/g, "");
+    return digits.length >= 4 ? digits.slice(-4) : digits;
+  }
+
+  function buildRiderMatchPool(ridersPool) {
+    return ridersPool.map(r => ({
+      rider: r,
+      key: r.phoneKey || r.nameKey,
+      bike4: getBikeSuffix4(r.bike),
+      tok: tokenizeFuelName(r.rider)
+    }));
+  }
+
+  function matchFuelDriverToRider(driverRaw, vehicleSet, matchPool) {
+    const dKey = normalizeSearch(driverRaw);
+    if (!dKey) return { rider: null, matchSource: "unmatched", driverKey: dKey };
+
+    const manual = state.fuelMappings[dKey];
+    if (manual?.riderKey === "__NON_FLEET__") {
+      return { rider: null, matchSource: "non_fleet", driverKey: dKey };
+    }
+    if (manual?.riderKey) {
+      const found = matchPool.find(x => x.key === manual.riderKey || x.rider.nameKey === manual.riderKey || x.rider.phoneKey === manual.riderKey);
+      if (found) return { rider: found.rider, matchSource: "manual", driverKey: dKey };
+      return { rider: null, matchSource: "manual_missing", driverKey: dKey };
+    }
+
+    const dt = tokenizeFuelName(driverRaw);
+    const hasBikeMatch = cand => cand.bike4 && vehicleSet && vehicleSet.has(cand.bike4);
+
+    // 1. Exact unordered token match (First Middle Last <-> Last First Middle)
+    const exactCands = matchPool.filter(c =>
+      (c.tok.sortedSig && c.tok.sortedSig === dt.sortedSig)
+      || (c.tok.mergedSortedSig && c.tok.mergedSortedSig === dt.mergedSortedSig)
+    );
+    if (exactCands.length === 1) return { rider: exactCands[0].rider, matchSource: "exact", driverKey: dKey };
+    if (exactCands.length > 1) {
+      const bikeHit = exactCands.find(hasBikeMatch);
+      if (bikeHit) return { rider: bikeHit.rider, matchSource: "exact", driverKey: dKey };
+    }
+
+    // 2. Phonetic unordered token match
+    const phonCands = matchPool.filter(c => c.tok.phoneticSortedSig && c.tok.phoneticSortedSig === dt.phoneticSortedSig);
+    if (phonCands.length === 1) return { rider: phonCands[0].rider, matchSource: "fuzzy", driverKey: dKey };
+    if (phonCands.length > 1) {
+      const bikeHit = phonCands.find(hasBikeMatch);
+      if (bikeHit) return { rider: bikeHit.rider, matchSource: "fuzzy", driverKey: dKey };
+    }
+
+    // 3. Middle-name subset match (3 tokens <-> 2 tokens when unique or vehicle-confirmed)
+    const subsetCands = matchPool.filter(c => {
+      const a = dt.mergedTokens.filter(t => t.length >= 2);
+      const b = c.tok.mergedTokens.filter(t => t.length >= 2);
+      if (a.length < 2 || b.length < 2 || a.length === b.length) return false;
+      const small = a.length < b.length ? a : b;
+      const large = a.length < b.length ? b : a;
+      const largePh = new Set(large.map(phoneticFuelWord));
+      return small.every(t => largePh.has(phoneticFuelWord(t)));
+    });
+    if (subsetCands.length === 1) return { rider: subsetCands[0].rider, matchSource: "middle_subset", driverKey: dKey };
+    if (subsetCands.length > 1) {
+      const bikeHit = subsetCands.find(hasBikeMatch);
+      if (bikeHit) return { rider: bikeHit.rider, matchSource: "middle_subset", driverKey: dKey };
+    }
+
+    // 4. Edit-distance <= 1 fuzzy token matching (e.g. minor typos)
+    const fuzzyScored = [];
+    const dToks = dt.mergedTokens.filter(t => t.length >= 2);
+    if (dToks.length >= 2) {
+      matchPool.forEach(c => {
+        const cToks = c.tok.mergedTokens.filter(t => t.length >= 2);
+        if (cToks.length < 2) return;
+        const used = new Set();
+        let matched = 0;
+        let totalDist = 0;
+        for (const t1 of dToks) {
+          let bestJ = -1;
+          let bestD = 99;
+          const p1 = phoneticFuelWord(t1);
+          for (let j = 0; j < cToks.length; j++) {
+            if (used.has(j)) continue;
+            const p2 = phoneticFuelWord(cToks[j]);
+            const d = p1 === p2 ? 0 : levenshteinDist(p1, p2);
+            const maxAllow = Math.min(p1.length, p2.length) >= 4 ? 1 : 0;
+            if (d <= maxAllow && d < bestD) {
+              bestD = d;
+              bestJ = j;
+            }
+          }
+          if (bestJ >= 0) {
+            used.add(bestJ);
+            matched++;
+            totalDist += bestD;
+          }
+        }
+        if (matched === Math.min(dToks.length, cToks.length) && matched >= 2) {
+          fuzzyScored.push({ cand: c, totalDist, bikeHit: hasBikeMatch(c) });
+        }
+      });
+    }
+    if (fuzzyScored.length === 1) return { rider: fuzzyScored[0].cand.rider, matchSource: "fuzzy", driverKey: dKey };
+    if (fuzzyScored.length > 1) {
+      fuzzyScored.sort((a, b) => (b.bikeHit - a.bikeHit) || (a.totalDist - b.totalDist));
+      if (fuzzyScored[0].bikeHit && !fuzzyScored[1].bikeHit) {
+        return { rider: fuzzyScored[0].cand.rider, matchSource: "fuzzy", driverKey: dKey };
+      }
+    }
+
+    return { rider: null, matchSource: "unmatched", driverKey: dKey };
+  }
+
+  function getSelectedRevenue(r) {
+    if (!r) return 0;
+    return (state.costPrefs.includeCash ? (r.cash || 0) : 0)
+      + (state.costPrefs.includeBonus ? (r.bonus || 0) : 0);
+  }
+
+  function getCostRevenueFormulaLabel() {
+    const parts = [];
+    if (state.costPrefs.includeCash) parts.push("Cash");
+    if (state.costPrefs.includeBonus) parts.push("Bonus");
+    const revStr = parts.length === 2 ? "(Cash + Bonus)" : (parts[0] || "NPR 0");
+    return `Net Revenue = ${revStr} − Petrol Cost`;
+  }
+
+  function computeCostRevenueAnalysis(ridersInScope) {
+    const allEntries = state.fuelLogs.entries || [];
+    const sDate = state.metadata.startDate || "";
+    const eDate = state.metadata.endDate || "";
+    const hasCsvDates = Boolean(sDate && eDate);
+    const useDateFilter = state.costPrefs.dateScope === "match" && hasCsvDates;
+
+    const scopedEntries = useDateFilter
+      ? allEntries.filter(e => e.dateAd && e.dateAd >= sDate && e.dateAd <= eDate)
+      : allEntries;
+
+    // Match against full active roster so global filters accurately split "in view" vs "filtered out"
+    const matchPool = buildRiderMatchPool(state.allRiders);
+    const scopeRiderSet = new Set(ridersInScope.map(r => r.id));
+
+    // Group drivers first so vehicle tie-breaking sees all bikes used by a driver
+    const driverBuckets = new Map();
+    scopedEntries.forEach(e => {
+      const dk = e.driverKey || normalizeSearch(e.driverRaw);
+      if (!driverBuckets.has(dk)) {
+        driverBuckets.set(dk, { driverKey: dk, driverRaw: e.driverRaw, vehicles: new Set(), entries: [] });
+      }
+      const b = driverBuckets.get(dk);
+      if (e.vehicleDigits) b.vehicles.add(e.vehicleDigits);
+      b.entries.push(e);
+    });
+
+    const driverRows = [];
+    const riderFuelMap = new Map();
+    const unmatchedEntries = [];
+    const filteredOutEntries = [];
+
+    driverBuckets.forEach(b => {
+      const mRes = matchFuelDriverToRider(b.driverRaw, b.vehicles, matchPool);
+      const fills = b.entries.length;
+      const litres = sum(b.entries.map(x => x.petrolL));
+      const amount = sum(b.entries.map(x => x.amount));
+      const inView = mRes.rider ? scopeRiderSet.has(mRes.rider.id) : false;
+
+      driverRows.push({
+        driverKey: b.driverKey,
+        driverRaw: b.driverRaw,
+        vehicles: Array.from(b.vehicles).sort(),
+        fills,
+        litres,
+        amount,
+        matchedRider: mRes.rider,
+        matchSource: mRes.matchSource,
+        inView,
+        entries: b.entries
+      });
+
+      if (mRes.rider) {
+        if (!inView) {
+          filteredOutEntries.push(...b.entries);
+        } else {
+          if (!riderFuelMap.has(mRes.rider.id)) riderFuelMap.set(mRes.rider.id, []);
+          riderFuelMap.get(mRes.rider.id).push(...b.entries);
+        }
+      } else {
+        unmatchedEntries.push(...b.entries);
+      }
+    });
+
+    driverRows.sort((a, b) => {
+      const aUn = a.matchSource === "unmatched" || a.matchSource === "manual_missing" ? 0 : 1;
+      const bUn = b.matchSource === "unmatched" || b.matchSource === "manual_missing" ? 0 : 1;
+      if (aUn !== bUn) return aUn - bUn;
+      return b.amount - a.amount || a.driverRaw.localeCompare(b.driverRaw);
+    });
+
+    const bsDates = scopedEntries.map(x => x.dateBs).filter(Boolean).sort();
+    const adDates = scopedEntries.map(x => x.dateAd).filter(Boolean).sort();
+
+    const riderCostRows = ridersInScope.map(r => {
+      const fEntries = (riderFuelMap.get(r.id) || []).sort((a, b) =>
+        (a.dateBs || "").localeCompare(b.dateBs || "") || (a.ticketNum || 0) - (b.ticketNum || 0)
+      );
+      const fills = fEntries.length;
+      const litres = sum(fEntries.map(x => x.petrolL));
+      const fuelCost = sum(fEntries.map(x => x.amount));
+      const selectedRevenue = getSelectedRevenue(r);
+      const netProfit = selectedRevenue - fuelCost;
+      const riderActiveDays = r.activeDays || 0;
+      const revPerDay = riderActiveDays > 0 ? selectedRevenue / riderActiveDays : null;
+      const costPerDay = riderActiveDays > 0 ? fuelCost / riderActiveDays : null;
+      const netPerDay = riderActiveDays > 0 ? netProfit / riderActiveDays : null;
+      const marginPct = selectedRevenue > 0 ? (netProfit / selectedRevenue) * 100 : (fuelCost > 0 ? -100 : 0);
+      const fuelRatioPct = selectedRevenue > 0 ? (fuelCost / selectedRevenue) * 100 : (fuelCost > 0 ? 100 : 0);
+      const revPerKm = r.kilometers > 0 ? selectedRevenue / r.kilometers : null;
+      const fuelCostPerKm = r.kilometers > 0 && fuelCost > 0 ? fuelCost / r.kilometers : null;
+      const yangoKmPerL = r.kilometers > 0 && litres > 0 ? r.kilometers / litres : null;
+      const revPerFuelRupee = fuelCost > 0 ? selectedRevenue / fuelCost : null;
+      const vehiclesUsed = Array.from(new Set(fEntries.map(x => x.vehicleDigits).filter(Boolean))).sort();
+      const mappedNames = Array.from(new Set(fEntries.map(x => x.driverRaw).filter(Boolean)));
+      const zeroRideBurn = fuelCost > 0 && r.rides === 0;
+
+      return {
+        riderObj: r,
+        rider: r.rider,
+        workStatus: r.workStatus,
+        workStatusLabel: r.workStatusLabel,
+        workStatusPillCls: r.workStatusPillCls,
+        cashTierObj: r.cashTierObj,
+        mappedNames,
+        fills,
+        litres,
+        fuelCost,
+        cash: r.cash,
+        bonus: r.bonus,
+        selectedRevenue,
+        netProfit,
+        revPerDay,
+        costPerDay,
+        netPerDay,
+        marginPct,
+        fuelRatioPct,
+        kilometers: r.kilometers,
+        rides: r.rides,
+        activeDays: r.activeDays,
+        revPerKm,
+        fuelCostPerKm,
+        yangoKmPerL,
+        revPerFuelRupee,
+        vehiclesUsed,
+        zeroRideBurn,
+        entries: fEntries
+      };
+    });
+
+    // Per-Bike Cost-Revenue & KM Aggregation
+    const bikeAggMap = new Map();
+    const ensureBikeBucket = (bikeKey, fullPlate = "") => {
+      if (!bikeAggMap.has(bikeKey)) {
+        bikeAggMap.set(bikeKey, {
+          bikeKey,
+          fullPlates: new Set(),
+          revenue: 0,
+          cash: 0,
+          bonus: 0,
+          kilometers: 0,
+          rides: 0,
+          fills: 0,
+          litres: 0,
+          fuelCost: 0,
+          yangoRiders: new Set(),
+          fuelDrivers: new Set(),
+          seenKmClusters: new Set(),
+          activeDates: new Set(),
+          riderActiveDays: 0
+        });
+      }
+      const bk = bikeAggMap.get(bikeKey);
+      if (fullPlate) bk.fullPlates.add(fullPlate);
+      return bk;
+    };
+
+    const scopeMatchKeys = new Set(ridersInScope.map(r => r.phoneKey || r.nameKey));
+    const isCombinedDailyView = (
+      state.primarySnapshotId === DAILY_ARCHIVE_ID
+      || (state.customDate.active && (state.customDate.matchType === "daily" || state.customDate.matchType === "partial_daily"))
+    );
+    const dailySnapsInScope = isCombinedDailyView
+      ? getDailySnapshots().filter(s => !hasCsvDates || (s.metadata.startDate >= sDate && s.metadata.endDate <= eDate))
+      : [];
+
+    if (dailySnapsInScope.length >= 1) {
+      dailySnapsInScope.forEach(snap => {
+        const snapDate = snap.metadata.startDate || snap.id;
+        snap.riders.forEach(dr => {
+          const mk = dr.phoneKey || dr.nameKey;
+          if (!scopeMatchKeys.has(mk)) return;
+          const bKey = getBikeSuffix4(dr.bike) || "Unlisted";
+          const bk = ensureBikeBucket(bKey, dr.bike);
+          bk.revenue += getSelectedRevenue(dr);
+          bk.cash += dr.cash || 0;
+          bk.bonus += dr.bonus || 0;
+          bk.rides += dr.rides || 0;
+          bk.yangoRiders.add(dr.rider);
+          if ((dr.activeDays || 0) > 0) {
+            bk.activeDates.add(snapDate);
+            bk.riderActiveDays += dr.activeDays;
+          }
+          if (dr.kilometers > 0) {
+            const cKey = `${snapDate}|${dr.kilometers.toFixed(1)}|${(dr.utilization || 0).toFixed(1)}`;
+            if (!bk.seenKmClusters.has(cKey)) {
+              bk.seenKmClusters.add(cKey);
+              bk.kilometers += dr.kilometers;
+            }
+          }
+        });
+      });
+    } else {
+      ridersInScope.forEach(r => {
+        const bKey = getBikeSuffix4(r.bike) || "Unlisted";
+        const bk = ensureBikeBucket(bKey, r.bike);
+        bk.revenue += getSelectedRevenue(r);
+        bk.cash += r.cash || 0;
+        bk.bonus += r.bonus || 0;
+        bk.rides += r.rides || 0;
+        bk.yangoRiders.add(r.rider);
+        bk.riderActiveDays += (r.activeDays || 0);
+        if (r.kilometers > 0) {
+          const cKey = `snap|${r.kilometers.toFixed(1)}|${(r.utilization || 0).toFixed(1)}`;
+          if (!bk.seenKmClusters.has(cKey)) {
+            bk.seenKmClusters.add(cKey);
+            bk.kilometers += r.kilometers;
+          }
+        }
+      });
+    }
+
+    scopedEntries.forEach(e => {
+      const bKey = e.vehicleDigits || "Unknown";
+      const bk = ensureBikeBucket(bKey, "");
+      bk.fills++;
+      bk.litres += e.petrolL;
+      bk.fuelCost += e.amount;
+      if (e.driverRaw) bk.fuelDrivers.add(e.driverRaw);
+    });
+
+    const bikeRows = Array.from(bikeAggMap.values()).map(bk => {
+      const netProfit = bk.revenue - bk.fuelCost;
+      const bikeActiveDays = dailySnapsInScope.length >= 1
+        ? bk.activeDates.size
+        : (state.metadata.windowDays > 0 && bk.riderActiveDays > 0
+          ? Math.min(state.metadata.windowDays, bk.riderActiveDays)
+          : bk.riderActiveDays);
+      const revPerDay = bikeActiveDays > 0 ? bk.revenue / bikeActiveDays : null;
+      const costPerDay = bikeActiveDays > 0 ? bk.fuelCost / bikeActiveDays : null;
+      const netPerDay = bikeActiveDays > 0 ? netProfit / bikeActiveDays : null;
+      const fuelRatioPct = bk.revenue > 0 ? (bk.fuelCost / bk.revenue) * 100 : (bk.fuelCost > 0 ? 100 : 0);
+      const revPerKm = bk.kilometers > 0 ? bk.revenue / bk.kilometers : null;
+      const costPerKm = bk.kilometers > 0 && bk.fuelCost > 0 ? bk.fuelCost / bk.kilometers : null;
+      const allPeople = Array.from(new Set([...bk.yangoRiders, ...bk.fuelDrivers]));
+      return {
+        bike: bk.bikeKey,
+        fullPlates: Array.from(bk.fullPlates),
+        activeDays: bikeActiveDays,
+        revenue: bk.revenue,
+        revPerDay,
+        fuelCost: bk.fuelCost,
+        costPerDay,
+        netProfit,
+        netPerDay,
+        fills: bk.fills,
+        litres: bk.litres,
+        kilometers: bk.kilometers,
+        rides: bk.rides,
+        revPerKm,
+        costPerKm,
+        fuelRatioPct,
+        people: allPeople,
+        yangoCount: bk.yangoRiders.size,
+        fuelDriverCount: bk.fuelDrivers.size
+      };
+    }).sort((a, b) => b.netProfit - a.netProfit || b.revenue - a.revenue);
+
+    // Daily Fuel vs Revenue series
+    const dailySnapsByAd = new Map(getDailySnapshots().map(s => [s.metadata.startDate, s]));
+    const dailyMap = new Map();
+    scopedEntries.forEach(e => {
+      const key = e.dateAd || e.dateBs || "Unknown";
+      if (!dailyMap.has(key)) {
+        dailyMap.set(key, {
+          dateKey: key,
+          dateAd: e.dateAd,
+          dateBs: e.dateBs,
+          fills: 0,
+          litres: 0,
+          fuelCost: 0,
+          revenue: null,
+          netProfit: null
+        });
+      }
+      const d = dailyMap.get(key);
+      d.fills++;
+      d.litres += e.petrolL;
+      d.fuelCost += e.amount;
+      if (!d.dateBs && e.dateBs) d.dateBs = e.dateBs;
+    });
+    dailyMap.forEach(d => {
+      const snap = d.dateAd ? dailySnapsByAd.get(d.dateAd) : null;
+      if (snap) {
+        const rev = sum(snap.riders.filter(r => scopeMatchKeys.has(r.phoneKey || r.nameKey) || state.filters.workforce === "all").map(getSelectedRevenue));
+        d.revenue = rev;
+        d.netProfit = rev - d.fuelCost;
+      }
+    });
+    const dailySeries = Array.from(dailyMap.values()).sort((a, b) => (a.dateKey || "").localeCompare(b.dateKey || ""));
+
+    // Fleet Totals (with per-day and per-km metrics)
+    const fleetSummaryScope = computeFleetSummary(ridersInScope);
+    const totalSelectedRevenue = sum(riderCostRows.map(x => x.selectedRevenue));
+    const totalCashScope = sum(riderCostRows.map(x => x.cash));
+    const totalBonusScope = sum(riderCostRows.map(x => x.bonus));
+    const fleetKmScope = fleetSummaryScope.dedupKm || sum(riderCostRows.map(x => x.kilometers));
+    const matchedFuelCost = sum(riderCostRows.map(x => x.fuelCost));
+    const matchedFuelLitres = sum(riderCostRows.map(x => x.litres));
+    const unmatchedFuelCost = sum(unmatchedEntries.map(x => x.amount));
+    const filteredOutFuelCost = sum(filteredOutEntries.map(x => x.amount));
+    const totalFuelCost = matchedFuelCost + unmatchedFuelCost;
+    const totalFuelLitres = sum(scopedEntries.map(x => x.petrolL)) - sum(filteredOutEntries.map(x => x.petrolL));
+    const totalFills = scopedEntries.length - filteredOutEntries.length;
+    const fleetNetProfit = totalSelectedRevenue - totalFuelCost;
+    const fleetActiveDays = fleetSummaryScope.totalActiveDays || sum(riderCostRows.map(x => x.activeDays));
+    const fleetRevPerDay = fleetActiveDays > 0 ? totalSelectedRevenue / fleetActiveDays : null;
+    const fleetCostPerDay = fleetActiveDays > 0 ? totalFuelCost / fleetActiveDays : null;
+    const fleetNetPerDay = fleetActiveDays > 0 ? fleetNetProfit / fleetActiveDays : null;
+    const fleetMarginPct = totalSelectedRevenue > 0 ? (fleetNetProfit / totalSelectedRevenue) * 100 : (totalFuelCost > 0 ? -100 : 0);
+    const fleetFuelRatioPct = totalSelectedRevenue > 0 ? (totalFuelCost / totalSelectedRevenue) * 100 : (totalFuelCost > 0 ? 100 : 0);
+    const fleetRevPerRupee = totalFuelCost > 0 ? totalSelectedRevenue / totalFuelCost : null;
+    const fleetYangoKmPerL = matchedFuelLitres > 0 && fleetKmScope > 0 ? fleetKmScope / matchedFuelLitres : null;
+    const fleetRevPerKm = fleetKmScope > 0 ? totalSelectedRevenue / fleetKmScope : null;
+    const fleetCostPerKm = fleetKmScope > 0 && totalFuelCost > 0 ? totalFuelCost / fleetKmScope : null;
+    const unmatchedDriverCount = driverRows.filter(d => d.matchSource === "unmatched" || d.matchSource === "manual_missing").length;
+
+    return {
+      allEntriesCount: allEntries.length,
+      scopedEntriesCount: scopedEntries.length,
+      useDateFilter,
+      hasCsvDates,
+      fleetActiveDays,
+      bsSpan: bsDates.length ? `${bsDates[0]} to ${bsDates[bsDates.length - 1]} BS` : "",
+      adSpan: adDates.length ? `${adDates[0]} to ${adDates[adDates.length - 1]} AD` : "",
+      totalSelectedRevenue,
+      totalCashScope,
+      totalBonusScope,
+      totalFuelCost,
+      matchedFuelCost,
+      unmatchedFuelCost,
+      filteredOutFuelCost,
+      totalFuelLitres,
+      totalFills,
+      fleetNetProfit,
+      fleetRevPerDay,
+      fleetCostPerDay,
+      fleetNetPerDay,
+      fleetMarginPct,
+      fleetFuelRatioPct,
+      fleetRevPerRupee,
+      fleetYangoKmPerL,
+      fleetKmScope,
+      fleetRevPerKm,
+      fleetCostPerKm,
+      unmatchedDriverCount,
+      riderCostRows,
+      bikeRows,
+      driverRows,
+      dailySeries
+    };
+  }
+
+  function buildCostDailyChartSVG(data) {
+    const series = data.dailySeries;
+    if (!series.length) {
+      return `<p class="muted-note">No daily fuel entries in current date scope.</p>`;
+    }
+    const width = 920, height = 285, padL = 64, padR = 24, padT = 30, padB = 52;
+    const plotW = width - padL - padR, plotH = height - padT - padB;
+    const hasRev = series.some(d => d.revenue !== null);
+    const maxVal = Math.max(...series.map(d => Math.max(d.fuelCost, d.revenue || 0)), 1000) * 1.15;
+    const stepW = plotW / series.length;
+    const yPos = v => padT + plotH - (v / maxVal) * plotH;
+
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+
+    for (let i = 0; i <= 4; i++) {
+      const val = (maxVal / 4) * i;
+      const y = yPos(val);
+      const gl = document.createElementNS(svgNS, "line");
+      gl.setAttribute("x1", padL); gl.setAttribute("x2", padL + plotW);
+      gl.setAttribute("y1", y); gl.setAttribute("y2", y);
+      gl.setAttribute("stroke", "#e2e8f0");
+      svg.appendChild(gl);
+      const tl = document.createElementNS(svgNS, "text");
+      tl.setAttribute("x", padL - 8); tl.setAttribute("y", y + 4);
+      tl.setAttribute("text-anchor", "end"); tl.setAttribute("font-size", "10.5"); tl.setAttribute("fill", "#64748b");
+      tl.textContent = fmtNum(val, 0);
+      svg.appendChild(tl);
+    }
+
+    const netPts = [];
+    series.forEach((d, idx) => {
+      const cx = padL + idx * stepW + stepW / 2;
+      const g = document.createElementNS(svgNS, "g");
+      g.setAttribute("class", "svg-interactive");
+
+      const barW = hasRev ? Math.min(18, Math.max(6, stepW * 0.32)) : Math.min(28, Math.max(8, stepW * 0.56));
+      if (hasRev && d.revenue !== null) {
+        const revH = Math.max(2, (d.revenue / maxVal) * plotH);
+        const rBar = document.createElementNS(svgNS, "rect");
+        rBar.setAttribute("x", cx - barW - 1);
+        rBar.setAttribute("y", yPos(d.revenue));
+        rBar.setAttribute("width", barW);
+        rBar.setAttribute("height", revH);
+        rBar.setAttribute("rx", 3);
+        rBar.setAttribute("fill", "#2563eb");
+        g.appendChild(rBar);
+        if (d.netProfit !== null && d.netProfit >= 0) {
+          netPts.push(`${cx.toFixed(1)},${yPos(d.netProfit).toFixed(1)}`);
+        }
+      }
+
+      const fH = Math.max(2, (d.fuelCost / maxVal) * plotH);
+      const fBar = document.createElementNS(svgNS, "rect");
+      fBar.setAttribute("x", hasRev ? (cx + 1) : (cx - barW / 2));
+      fBar.setAttribute("y", yPos(d.fuelCost));
+      fBar.setAttribute("width", barW);
+      fBar.setAttribute("height", fH);
+      fBar.setAttribute("rx", 3);
+      fBar.setAttribute("fill", "#ef4444");
+      g.appendChild(fBar);
+
+      if (series.length <= 18 || idx % Math.ceil(series.length / 15) === 0) {
+        const lbl = document.createElementNS(svgNS, "text");
+        lbl.setAttribute("x", cx); lbl.setAttribute("y", height - 26);
+        lbl.setAttribute("text-anchor", "middle"); lbl.setAttribute("font-size", "10"); lbl.setAttribute("font-weight", "700"); lbl.setAttribute("fill", "#334155");
+        lbl.textContent = d.dateAd ? formatShortDateName(d.dateAd) : (d.dateBs ? d.dateBs.slice(5) : "");
+        svg.appendChild(lbl);
+
+        const sub = document.createElementNS(svgNS, "text");
+        sub.setAttribute("x", cx); sub.setAttribute("y", height - 13);
+        sub.setAttribute("text-anchor", "middle"); sub.setAttribute("font-size", "9"); sub.setAttribute("fill", "#64748b");
+        sub.textContent = d.dateBs ? d.dateBs.slice(5) : "";
+        svg.appendChild(sub);
+      }
+
+      bindTooltip(g, () => `
+        <div class="tt-title">${escHtml(d.dateAd || d.dateBs)} ${d.dateBs && d.dateAd ? `(BS ${escHtml(d.dateBs)})` : ""}</div>
+        <div class="tt-row"><span>Fuel Fills:</span><strong>${d.fills} fills (${fmtNum(d.litres, 1)} L)</strong></div>
+        <div class="tt-row"><span>Petrol Cost:</span><strong style="color:#fca5a5">${fmtNPR(d.fuelCost, 0)}</strong></div>
+        ${d.revenue !== null ? `<div class="tt-row"><span>Selected Revenue:</span><strong style="color:#93c5fd">${fmtNPR(d.revenue, 0)}</strong></div>` : ""}
+        ${d.netProfit !== null ? `<div class="tt-row"><span>Net Revenue:</span><strong style="color:${d.netProfit >= 0 ? "#6ee7b7" : "#fca5a5"}">${fmtNPR(d.netProfit, 0)}</strong></div>` : ""}
+      `);
+      svg.appendChild(g);
+    });
+
+    if (netPts.length >= 2) {
+      const poly = document.createElementNS(svgNS, "polyline");
+      poly.setAttribute("points", netPts.join(" "));
+      poly.setAttribute("fill", "none");
+      poly.setAttribute("stroke", "#059669");
+      poly.setAttribute("stroke-width", "2.2");
+      svg.appendChild(poly);
+    }
+
+    svg.insertAdjacentHTML("beforeend", `
+      <rect x="${padL}" y="6" width="12" height="10" rx="2" fill="#ef4444"></rect>
+      <text x="${padL + 17}" y="15" font-size="10.5" font-weight="700" fill="#b91c1c">Petrol Cost (Rs)</text>
+      ${hasRev ? `
+        <rect x="${padL + 135}" y="6" width="12" height="10" rx="2" fill="#2563eb"></rect>
+        <text x="${padL + 152}" y="15" font-size="10.5" font-weight="700" fill="#1d4ed8">Selected Revenue</text>
+        <line x1="${padL + 280}" y1="11" x2="${padL + 298}" y2="11" stroke="#059669" stroke-width="2.4"></line>
+        <text x="${padL + 303}" y="15" font-size="10.5" font-weight="700" fill="#059669">Daily Net Revenue</text>
+      ` : `<text x="${padL + 140}" y="15" font-size="10.5" fill="#64748b">Upload daily scorecard CSVs to overlay daily revenue bars</text>`}
+    `);
+    return svg;
+  }
+
+  function buildCostRiderChartSVG(data) {
+    const mode = state.costPrefs.chartMode || "marginAsc";
+    let pool = data.riderCostRows.filter(x => x.fuelCost > 0 || x.selectedRevenue > 0);
+    if (!pool.length) return `<p class="muted-note">No rider cost/revenue rows to chart.</p>`;
+
+    if (mode === "marginAsc") {
+      pool = [...pool].filter(x => x.fuelCost > 0).sort((a, b) => a.netProfit - b.netProfit || b.fuelCost - a.fuelCost);
+      if (!pool.length) pool = [...data.riderCostRows].sort((a, b) => a.netProfit - b.netProfit);
+    } else if (mode === "fuelDesc") {
+      pool = [...pool].filter(x => x.fuelCost > 0).sort((a, b) => b.fuelCost - a.fuelCost || a.netProfit - b.netProfit);
+    } else {
+      pool = [...pool].sort((a, b) => b.netProfit - a.netProfit);
+    }
+    const items = pool.slice(0, 16);
+    if (!items.length) return `<p class="muted-note">No matched riders with fuel cost in this view.</p>`;
+
+    const rowH = 29, padL = 175, padR = 130, padT = 26, padB = 22;
+    const width = 920, height = padT + padB + items.length * rowH;
+    const plotW = width - padL - padR;
+    const maxAbs = Math.max(...items.map(x => Math.max(Math.abs(x.netProfit), x.selectedRevenue, x.fuelCost)), 1000);
+    const hasNeg = items.some(x => x.netProfit < 0);
+    const zeroX = hasNeg ? padL + plotW * 0.25 : padL;
+    const posW = padL + plotW - zeroX;
+    const negW = zeroX - padL;
+
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+
+    const zLine = document.createElementNS(svgNS, "line");
+    zLine.setAttribute("x1", zeroX); zLine.setAttribute("x2", zeroX);
+    zLine.setAttribute("y1", padT - 4); zLine.setAttribute("y2", height - padB);
+    zLine.setAttribute("stroke", "#94a3b8"); zLine.setAttribute("stroke-dasharray", "3,3");
+    svg.appendChild(zLine);
+
+    items.forEach((item, i) => {
+      const y = padT + i * rowH;
+      const g = document.createElementNS(svgNS, "g");
+      g.setAttribute("class", "svg-interactive");
+      g.addEventListener("click", () => openRiderProfile(item.riderObj.id));
+
+      const lbl = document.createElementNS(svgNS, "text");
+      lbl.setAttribute("x", padL - 10); lbl.setAttribute("y", y + 17);
+      lbl.setAttribute("text-anchor", "end"); lbl.setAttribute("font-size", "11.5"); lbl.setAttribute("font-weight", "600");
+      lbl.setAttribute("fill", "#0f172a");
+      lbl.textContent = item.rider.length > 22 ? item.rider.slice(0, 21) + "…" : item.rider;
+      g.appendChild(lbl);
+
+      const val = item.netProfit;
+      const barColor = val >= 0 ? "#059669" : "#dc2626";
+      let barX = zeroX;
+      let barW = 0;
+      if (val >= 0) {
+        barW = Math.max(2, (val / maxAbs) * posW);
+      } else {
+        barW = Math.max(2, (Math.abs(val) / maxAbs) * negW);
+        barX = zeroX - barW;
+      }
+
+      const rect = document.createElementNS(svgNS, "rect");
+      rect.setAttribute("x", barX); rect.setAttribute("y", y + 5);
+      rect.setAttribute("width", barW); rect.setAttribute("height", 17);
+      rect.setAttribute("rx", 4); rect.setAttribute("fill", barColor);
+      g.appendChild(rect);
+
+      const vLbl = document.createElementNS(svgNS, "text");
+      vLbl.setAttribute("x", val >= 0 ? (barX + barW + 6) : (zeroX + 6));
+      vLbl.setAttribute("y", y + 17);
+      vLbl.setAttribute("font-size", "11"); vLbl.setAttribute("font-weight", "700");
+      vLbl.setAttribute("fill", barColor);
+      vLbl.textContent = `${fmtNPR(val, 0)} (Fuel ${fmtNum(item.fuelCost, 0)})`;
+      g.appendChild(vLbl);
+
+      bindTooltip(g, () => `
+        <div class="tt-title">${escHtml(item.rider)}</div>
+        <div class="tt-sub">${item.fills} fuel fill(s) · ${fmtNum(item.litres, 1)} L</div>
+        <div class="tt-row"><span>Selected Revenue:</span><strong>${fmtNPR(item.selectedRevenue, 0)}</strong></div>
+        <div class="tt-row"><span>Petrol Cost:</span><strong style="color:#fca5a5">${fmtNPR(item.fuelCost, 0)}</strong></div>
+        <div class="tt-row"><span>Net Revenue:</span><strong style="color:${val >= 0 ? "#6ee7b7" : "#fca5a5"}">${fmtNPR(val, 0)} (${item.marginPct.toFixed(1)}%)</strong></div>
+        <div style="margin-top:4px;color:#93c5fd;font-size:11px">Click to open 1-on-1 Scorecard →</div>
+      `);
+      svg.appendChild(g);
+    });
+
+    return svg;
+  }
+
+  function exportCostRevenueCSV(data) {
+    const headers = [
+      "Rider", "Workforce Status", "Cash Tier", "Mapped Fuel Driver", "Fuel Fills",
+      "Petrol (L)", "Total Cost (NPR)", "Cost / Active Day (NPR)", "Cash (NPR)", "Bonus (NPR)",
+      "Total Revenue (NPR)", "Rev / Active Day (NPR)", "Net Revenue (NPR)", "Net Rev / Active Day (NPR)",
+      "Net Margin (%)", "Fuel % of Revenue", "Active Days", "Rides", "KM",
+      "Rev / KM (NPR)", "Cost / KM (NPR)", "Vehicles Used"
+    ];
+    const lines = [headers.map(h => `"${h}"`).join(",")];
+    data.riderCostRows.forEach(r => {
+      const vals = [
+        r.rider, r.workStatusLabel, r.cashTierObj.label, r.mappedNames.join(" / "),
+        r.fills, r.litres.toFixed(1), r.fuelCost.toFixed(0),
+        r.costPerDay !== null ? r.costPerDay.toFixed(2) : "",
+        r.cash.toFixed(2), r.bonus.toFixed(2), r.selectedRevenue.toFixed(2),
+        r.revPerDay !== null ? r.revPerDay.toFixed(2) : "",
+        r.netProfit.toFixed(2),
+        r.netPerDay !== null ? r.netPerDay.toFixed(2) : "",
+        r.marginPct.toFixed(1),
+        r.fuelRatioPct.toFixed(1), r.activeDays, r.rides, r.kilometers.toFixed(1),
+        r.revPerKm !== null ? r.revPerKm.toFixed(2) : "",
+        r.fuelCostPerKm !== null ? r.fuelCostPerKm.toFixed(2) : "",
+        r.vehiclesUsed.join(" ")
+      ];
+      lines.push(vals.map(v => `"${String(v).replace(/"/g, '""')}"`).join(","));
+    });
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `cost-revenue-${state.metadata.startDate || "report"}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function buildRiderFuelCardHtml(r, scope = null) {
+    const allEntries = state.fuelLogs.entries || [];
+    if (!allEntries.length) return "";
+    const sDate = scope?.startDate || state.metadata.startDate || "";
+    const eDate = scope?.endDate || state.metadata.endDate || "";
+    const useDateFilter = state.costPrefs.dateScope === "match" && Boolean(sDate && eDate);
+    const scopedEntries = useDateFilter
+      ? allEntries.filter(e => e.dateAd && e.dateAd >= sDate && e.dateAd <= eDate)
+      : allEntries;
+
+    const matchPool = buildRiderMatchPool(scope?.riders || state.allRiders);
+    const driverMap = new Map();
+    scopedEntries.forEach(e => {
+      if (!driverMap.has(e.driverKey)) driverMap.set(e.driverKey, { driverRaw: e.driverRaw, vehicles: new Set(), entries: [] });
+      const b = driverMap.get(e.driverKey);
+      if (e.vehicleDigits) b.vehicles.add(e.vehicleDigits);
+      b.entries.push(e);
+    });
+
+    const rTargetKey = r.phoneKey || r.nameKey;
+    const matchedEntries = [];
+    driverMap.forEach(b => {
+      const m = matchFuelDriverToRider(b.driverRaw, b.vehicles, matchPool);
+      if (m.rider && (m.rider.id === r.id || (rTargetKey && (m.rider.phoneKey || m.rider.nameKey) === rTargetKey))) {
+        matchedEntries.push(...b.entries);
+      }
+    });
+    matchedEntries.sort((a, b) => (a.dateBs || "").localeCompare(b.dateBs || "") || (a.ticketNum || 0) - (b.ticketNum || 0));
+
+    const fills = matchedEntries.length;
+    const litres = sum(matchedEntries.map(x => x.petrolL));
+    const fuelCost = sum(matchedEntries.map(x => x.amount));
+    const selectedRev = getSelectedRevenue(r);
+    const netProfit = selectedRev - fuelCost;
+    const activeDays = r.activeDays || 0;
+    const revPerDay = activeDays > 0 ? selectedRev / activeDays : null;
+    const costPerDay = activeDays > 0 ? fuelCost / activeDays : null;
+    const netPerDay = activeDays > 0 ? netProfit / activeDays : null;
+    const fuelPct = selectedRev > 0 ? (fuelCost / selectedRev) * 100 : (fuelCost > 0 ? 100 : 0);
+    const revPerKm = r.kilometers > 0 ? selectedRev / r.kilometers : null;
+    const costPerKm = r.kilometers > 0 && fuelCost > 0 ? fuelCost / r.kilometers : null;
+    const vehicles = Array.from(new Set(matchedEntries.map(x => x.vehicleDigits).filter(Boolean))).join(", ") || "—";
+
+    return `
+      <section class="card panel cost-rider-card" style="margin-top:16px">
+        <div class="panel-header">
+          <div>
+            <h3>Petrol Cost &amp; Net Revenue Breakdown</h3>
+            <p class="panel-sub">${escHtml(getCostRevenueFormulaLabel())} · Active days: ${activeDays}d${activeDays > 0 ? ` (avg ÷${activeDays}d)` : ""} · ${useDateFilter ? `Matched ${escHtml(sDate)} – ${escHtml(eDate)}` : "All Loaded Fuel Dates"}</p>
+          </div>
+          <div class="cost-control-group no-print">
+            <label class="toggle-check cost-rev-toggle">
+              <input type="checkbox" data-rider-cost-toggle="cash" ${state.costPrefs.includeCash ? "checked" : ""} />
+              <span>Cash</span>
+            </label>
+            <label class="toggle-check cost-rev-toggle">
+              <input type="checkbox" data-rider-cost-toggle="bonus" ${state.costPrefs.includeBonus ? "checked" : ""} />
+              <span>Bonus</span>
+            </label>
+          </div>
+        </div>
+        <div class="cost-rider-kpis">
+          <div class="cost-mini-stat">
+            <div class="cms-lbl">Revenue (Total &amp; /Active d)</div>
+            <div class="cms-val">${fmtNPR(selectedRev, 0)}</div>
+            <div class="cms-sub">${revPerDay !== null ? `${fmtNPR(revPerDay, 0)}/active d` : "0 active days"} · Cash ${fmtNPR(r.cash, 0)} · Bonus ${fmtNPR(r.bonus, 0)}</div>
+          </div>
+          <div class="cost-mini-stat">
+            <div class="cms-lbl">Petrol Cost (Total &amp; /Active d)</div>
+            <div class="cms-val" style="color:#dc2626">${fmtNPR(fuelCost, 0)}</div>
+            <div class="cms-sub">${costPerDay !== null ? `${fmtNPR(costPerDay, 0)}/active d` : "0 active days"} · ${fills} fills (${fmtNum(litres, 1)} L) · ${escHtml(vehicles)}</div>
+          </div>
+          <div class="cost-mini-stat">
+            <div class="cms-lbl">Net Revenue (Total &amp; /Active d)</div>
+            <div class="cms-val" style="color:${netProfit >= 0 ? "#059669" : "#dc2626"}">${fmtNPR(netProfit, 0)}</div>
+            <div class="cms-sub">${netPerDay !== null ? `${fmtNPR(netPerDay, 0)}/active d` : "—"} · Margin: ${selectedRev > 0 ? `${((netProfit / selectedRev) * 100).toFixed(1)}%` : "0.0%"} · Fuel ${fuelPct.toFixed(1)}%</div>
+          </div>
+          <div class="cost-mini-stat">
+            <div class="cms-lbl">Rev / KM &amp; Cost / KM</div>
+            <div class="cms-val">${revPerKm !== null ? `${fmtNPR(revPerKm, 2)}/km` : "—"}</div>
+            <div class="cms-sub">Cost: ${costPerKm !== null ? `${fmtNPR(costPerKm, 2)}/km` : "—"} · ${fmtNum(r.kilometers, 1)} km</div>
+          </div>
+        </div>
+        ${matchedEntries.length ? `
+          <div class="mini-table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date (BS / AD)</th>
+                  <th>Ticket #</th>
+                  <th>Vehicle</th>
+                  <th class="num">Current KM</th>
+                  <th class="num">Petrol (L)</th>
+                  <th class="num">Amount (Rs)</th>
+                  <th>Signatures</th>
+                  <th>Notes</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${matchedEntries.map(e => `
+                  <tr>
+                    <td><strong>${escHtml(e.dateBs || "—")}</strong>${e.dateAd ? ` <span style="color:#64748b">(${escHtml(e.dateAd.slice(5))})</span>` : ""}</td>
+                    <td><code>${escHtml(e.ticketNo || "—")}</code></td>
+                    <td><code>${escHtml(e.vehicleDigits || e.vehicleRaw || "—")}</code></td>
+                    <td class="num">${e.currentKm !== null ? fmtNum(e.currentKm, 1) : "—"}</td>
+                    <td class="num">${fmtNum(e.petrolL, 1)}</td>
+                    <td class="num"><strong>${fmtNPR(e.amount, 0)}</strong></td>
+                    <td>R: ${escHtml(e.riderSigned || "—")} · A: ${escHtml(e.attendantSigned || "—")}</td>
+                    <td style="font-size:11.5px;color:#475569">${escHtml(e.notes || e.kmAnomaly || "—")}</td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
+        ` : `<p class="muted-note" style="margin:0">No fuel tickets matched to ${escHtml(r.rider)} in the selected date scope.</p>`}
+      </section>
+    `;
+  }
+
+  function renderCostTab(riders) {
+    const bodyEl = document.getElementById("cost-content-body");
+    const badgeEl = document.getElementById("tab-badge-cost");
+    const metaPill = document.getElementById("cost-meta-pill");
+    const formulaPill = document.getElementById("cost-formula-pill");
+    const bannerEl = document.getElementById("cost-date-banner");
+    const clearBtn = document.getElementById("btn-clear-fuel-log");
+    const exportBtn = document.getElementById("btn-export-cost-csv");
+
+    const incCashChk = document.getElementById("cost-include-cash");
+    const incBonusChk = document.getElementById("cost-include-bonus");
+    if (incCashChk) incCashChk.checked = Boolean(state.costPrefs.includeCash);
+    if (incBonusChk) incBonusChk.checked = Boolean(state.costPrefs.includeBonus);
+    if (formulaPill) formulaPill.textContent = getCostRevenueFormulaLabel();
+
+    document.querySelectorAll("[data-cost-scope]").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.costScope === state.costPrefs.dateScope);
+    });
+
+    if (!bodyEl) return;
+    const allCount = (state.fuelLogs.entries || []).length;
+    if (clearBtn) clearBtn.classList.toggle("hidden", allCount === 0);
+    if (exportBtn) exportBtn.classList.toggle("hidden", allCount === 0);
+
+    if (!allCount) {
+      if (metaPill) {
+        metaPill.textContent = "No Fuel Log Loaded";
+        metaPill.className = "pill pill-neutral";
+      }
+      if (badgeEl) badgeEl.textContent = "0";
+      if (bannerEl) {
+        bannerEl.textContent = "Upload your Fuel Log workbook (.xlsx) or CSV export to analyze petrol expenses, per-rider net revenue, vehicle mileage, and name matching.";
+      }
+      bodyEl.innerHTML = `
+        <section class="card panel cost-empty-state">
+          <h3>Attach Your Petrol Ticket Workbook (.xlsx or .csv)</h3>
+          <p>
+            Upload your <strong>Fuel Log</strong> spreadsheet directly to match rider names (automatically reconciling
+            <code>First [Middle] Last</code> in the fuel sheet with <code>Last First [Middle]</code> in your Yango CSVs),
+            convert Nepali <strong>BS dates</strong> to Gregorian <strong>AD dates</strong>, and calculate net revenue per rider and across the fleet.
+          </p>
+          <label class="btn btn-primary" for="fuel-file-input">Upload Fuel Log (.xlsx / .csv)</label>
+        </section>
+      `;
+      return;
+    }
+
+    const data = computeCostRevenueAnalysis(riders);
+    if (badgeEl) badgeEl.textContent = String(data.unmatchedDriverCount || data.scopedEntriesCount);
+    if (metaPill) {
+      metaPill.textContent = `${data.scopedEntriesCount} / ${data.allEntriesCount} fills${data.bsSpan ? ` · ${data.bsSpan}` : ""}`;
+      metaPill.className = data.scopedEntriesCount > 0 ? "pill pill-ok" : "pill pill-warn";
+    }
+    if (bannerEl) {
+      bannerEl.textContent = data.scopedEntriesCount
+        ? `Showing ${data.scopedEntriesCount} fuel fills (${data.bsSpan || "No BS date"}${data.adSpan ? ` · ${data.adSpan}` : ""}) across ${riders.length} riders in view.`
+        : `Loaded ${data.allEntriesCount} fuel fills, but 0 fall inside ${state.metadata.startDate} to ${state.metadata.endDate}.`;
+    }
+
+    if (data.scopedEntriesCount === 0 && data.useDateFilter) {
+      bodyEl.innerHTML = `
+        <section class="card panel cost-empty-state">
+          <h3>No Fuel Entries Inside ${escHtml(state.metadata.startDate)} – ${escHtml(state.metadata.endDate)}</h3>
+          <p>
+            You have <strong>${data.allEntriesCount} fuel fills</strong> loaded, but none fall inside the currently selected CSV date window.
+            Switch to <strong>All Fuel Dates</strong> to analyze the loaded fuel log against the current report, or select a matching Yango CSV date range.
+          </p>
+          <button id="btn-cost-switch-all-dates" class="btn btn-primary" type="button">Show All Loaded Fuel Dates (${data.allEntriesCount} fills)</button>
+        </section>
+      `;
+      document.getElementById("btn-cost-switch-all-dates")?.addEventListener("click", () => {
+        state.costPrefs.dateScope = "all";
+        saveFuelPrefs();
+        renderAll();
+      });
+      return;
+    }
+
+    // Brief banner
+    const withFuelRows = data.riderCostRows.filter(x => x.fuelCost > 0);
+    const topNetRider = [...data.riderCostRows].sort((a, b) => b.netProfit - a.netProfit)[0];
+    const lowestNetRider = [...withFuelRows].sort((a, b) => a.netProfit - b.netProfit)[0];
+
+    const revBasisTxt = state.costPrefs.includeCash && state.costPrefs.includeBonus
+      ? "Cash + Bonus"
+      : state.costPrefs.includeCash
+        ? "Cash"
+        : state.costPrefs.includeBonus
+          ? "Bonus"
+          : "NPR 0";
+
+    const briefHtml = `
+      <article class="brief-banner">
+        <div>
+          <h3>Fleet Petrol Cost &amp; Net Revenue Brief · ${escHtml(data.useDateFilter ? state.metadata.period : (data.bsSpan || "All Fuel Dates"))}</h3>
+          <p>
+            Selected revenue (<strong>${escHtml(revBasisTxt)}</strong>) totals
+            <strong>${fmtNPR(data.totalSelectedRevenue, 0)}</strong> (<strong>${data.fleetRevPerDay !== null ? `${fmtNPR(data.fleetRevPerDay, 0)}/active d` : "—"}</strong> across ${data.fleetActiveDays} active rider-d) against
+            <strong>${fmtNPR(data.totalFuelCost, 0)}</strong> in company petrol expenses (<strong>${data.fleetCostPerDay !== null ? `${fmtNPR(data.fleetCostPerDay, 0)}/active d` : "—"}</strong> · ${data.totalFills} fills),
+            yielding a fleet net revenue of <strong>${fmtNPR(data.fleetNetProfit, 0)}</strong> (<strong>${data.fleetNetPerDay !== null ? `${fmtNPR(data.fleetNetPerDay, 0)}/active d` : "—"}</strong> · <strong>${data.fleetMarginPct.toFixed(1)}% margin</strong>).
+            Fleet unit economics: <strong>${data.fleetRevPerKm !== null ? `${fmtNPR(data.fleetRevPerKm, 2)}/km` : "—"} rev</strong> vs.
+            <strong>${data.fleetCostPerKm !== null ? `${fmtNPR(data.fleetCostPerKm, 2)}/km` : "—"} fuel</strong>.
+            ${topNetRider ? `Highest net rider: <strong>${escHtml(topNetRider.rider)}</strong> (${fmtNPR(topNetRider.netProfit, 0)}).` : ""}
+            ${lowestNetRider && lowestNetRider.netProfit < 0 ? ` Watch-out: <strong>${escHtml(lowestNetRider.rider)}</strong> is net negative at <strong>${fmtNPR(lowestNetRider.netProfit, 0)}</strong>.` : ""}
+            ${data.unmatchedDriverCount ? ` <strong>${data.unmatchedDriverCount} fuel driver(s)</strong> (${fmtNPR(data.unmatchedFuelCost, 0)}) need name mapping below.` : ""}
+          </p>
+        </div>
+        <div class="brief-stats">
+          <div class="brief-stat-item">
+            <div class="brief-stat-label">Rev / Active Day (÷${data.fleetActiveDays}d)</div>
+            <div class="brief-stat-val">${data.fleetRevPerDay !== null ? fmtNPR(data.fleetRevPerDay, 0) : "—"}</div>
+          </div>
+          <div class="brief-stat-item">
+            <div class="brief-stat-label">Cost / Active Day (÷${data.fleetActiveDays}d)</div>
+            <div class="brief-stat-val">${data.fleetCostPerDay !== null ? fmtNPR(data.fleetCostPerDay, 0) : "—"}</div>
+          </div>
+          <div class="brief-stat-item">
+            <div class="brief-stat-label">Rev / Cost per KM</div>
+            <div class="brief-stat-val">${data.fleetRevPerKm !== null ? `Rs ${data.fleetRevPerKm.toFixed(1)}` : "—"} / ${data.fleetCostPerKm !== null ? `Rs ${data.fleetCostPerKm.toFixed(1)}` : "—"}</div>
+          </div>
+        </div>
+      </article>
+    `;
+
+    // Hero KPIs
+    const heroHtml = `
+      <div class="hero-kpi-grid cost-hero-grid">
+        <div class="hero-kpi kpi-blue">
+          <div class="kpi-label">Revenue (Total &amp; /Active Day)</div>
+          <div class="kpi-value">${fmtNPR(data.totalSelectedRevenue, 0)}</div>
+          <div class="kpi-sub">${data.fleetRevPerDay !== null ? `${fmtNPR(data.fleetRevPerDay, 0)}/active d (÷${data.fleetActiveDays}d)` : "0 active days"} · Cash ${fmtNPR(data.totalCashScope, 0)} + Bonus ${fmtNPR(data.totalBonusScope, 0)}</div>
+        </div>
+        <div class="hero-kpi kpi-coral">
+          <div class="kpi-label">Petrol Cost (Total &amp; /Active Day)</div>
+          <div class="kpi-value">${fmtNPR(data.totalFuelCost, 0)}</div>
+          <div class="kpi-sub">${data.fleetCostPerDay !== null ? `${fmtNPR(data.fleetCostPerDay, 0)}/active d (÷${data.fleetActiveDays}d)` : "0 active days"} · ${data.totalFills} fills (${fmtNum(data.totalFuelLitres, 1)} L)</div>
+        </div>
+        <div class="hero-kpi ${data.fleetNetProfit >= 0 ? "kpi-emerald" : "kpi-coral"}">
+          <div class="kpi-label">Net Revenue (Total &amp; /Active Day)</div>
+          <div class="kpi-value">${fmtNPR(data.fleetNetProfit, 0)}</div>
+          <div class="kpi-sub">${data.fleetNetPerDay !== null ? `${fmtNPR(data.fleetNetPerDay, 0)}/active d` : "—"} · Margin: ${data.fleetMarginPct.toFixed(1)}%</div>
+        </div>
+        <div class="hero-kpi kpi-blue">
+          <div class="kpi-label">Fleet Revenue / KM</div>
+          <div class="kpi-value">${data.fleetRevPerKm !== null ? `${fmtNPR(data.fleetRevPerKm, 2)}/km` : "—"}</div>
+          <div class="kpi-sub">${fmtNum(data.fleetKmScope, 1)} dedup km across ${data.bikeRows.length} bike(s)</div>
+        </div>
+        <div class="hero-kpi kpi-amber">
+          <div class="kpi-label">Fleet Petrol Cost / KM</div>
+          <div class="kpi-value">${data.fleetCostPerKm !== null ? `${fmtNPR(data.fleetCostPerKm, 2)}/km` : "—"}</div>
+          <div class="kpi-sub">Fuel ${data.fleetFuelRatioPct.toFixed(1)}% of rev · ${data.fleetYangoKmPerL !== null ? `${data.fleetYangoKmPerL.toFixed(1)} km/L` : "—"}</div>
+        </div>
+        <div class="hero-kpi ${data.unmatchedDriverCount ? "kpi-amber" : "kpi-navy"}">
+          <div class="kpi-label">Return &amp; Name Mapping</div>
+          <div class="kpi-value">${data.fleetRevPerRupee !== null ? `Rs ${data.fleetRevPerRupee.toFixed(2)}` : "—"} <small style="font-size:12px;font-weight:600;color:#64748b">/ Rs 1 fuel</small></div>
+          <div class="kpi-sub">${data.unmatchedDriverCount} unmapped driver(s) · Unmatched: ${fmtNPR(data.unmatchedFuelCost, 0)}</div>
+        </div>
+      </div>
+    `;
+
+    // Filtered & Sorted Per-Rider Table
+    let rRows = [...data.riderCostRows];
+    if (state.costPrefs.riderFilter === "withFuel") rRows = rRows.filter(x => x.fills > 0);
+    else if (state.costPrefs.riderFilter === "negativeNet") rRows = rRows.filter(x => x.netProfit < 0);
+    else if (state.costPrefs.riderFilter === "highRatio") rRows = rRows.filter(x => x.fuelRatioPct > 35 && x.fills > 0);
+
+    const sk = state.costPrefs.sortKey || "netProfit";
+    const sd = state.costPrefs.sortDir === "asc" ? 1 : -1;
+    rRows.sort((a, b) => {
+      const av = a[sk], bv = b[sk];
+      if (typeof av === "string" && typeof bv === "string") return sd * av.localeCompare(bv);
+      return sd * ((av ?? -Infinity) - (bv ?? -Infinity));
+    });
+
+    const costCols = [
+      { key: "rider", label: "Rider", num: false },
+      { key: "activeDays", label: "Active d", num: true },
+      { key: "selectedRevenue", label: "Total Rev", num: true },
+      { key: "revPerDay", label: "Rev / Day", num: true },
+      { key: "fuelCost", label: "Total Cost", num: true },
+      { key: "costPerDay", label: "Cost / Day", num: true },
+      { key: "netProfit", label: "Net Revenue", num: true },
+      { key: "netPerDay", label: "Net / Day", num: true },
+      { key: "kilometers", label: "KM", num: true },
+      { key: "revPerKm", label: "Rev / km", num: true },
+      { key: "fuelCostPerKm", label: "Cost / km", num: true },
+      { key: "fuelRatioPct", label: "Fuel %", num: true }
+    ];
+
+    // Filtered & Sorted Per-Bike Table
+    const withFuelBikes = data.bikeRows.filter(x => x.fills > 0);
+    let bRows = [...data.bikeRows];
+    if (state.costPrefs.bikeFilter === "withFuel") bRows = bRows.filter(x => x.fills > 0);
+    else if (state.costPrefs.bikeFilter === "negativeNet") bRows = bRows.filter(x => x.netProfit < 0);
+    else if (state.costPrefs.bikeFilter === "highRatio") bRows = bRows.filter(x => x.fuelRatioPct > 35 && x.fills > 0);
+
+    const bsk = state.costPrefs.bikeSortKey || "netProfit";
+    const bsd = state.costPrefs.bikeSortDir === "asc" ? 1 : -1;
+    bRows.sort((a, b) => {
+      const av = a[bsk], bv = b[bsk];
+      if (typeof av === "string" && typeof bv === "string") return bsd * av.localeCompare(bv);
+      return bsd * ((av ?? -Infinity) - (bv ?? -Infinity));
+    });
+
+    const bikeCols = [
+      { key: "bike", label: "Bike", num: false },
+      { key: "activeDays", label: "Active d", num: true },
+      { key: "revenue", label: "Total Rev", num: true },
+      { key: "revPerDay", label: "Rev / Day", num: true },
+      { key: "fuelCost", label: "Total Cost", num: true },
+      { key: "costPerDay", label: "Cost / Day", num: true },
+      { key: "netProfit", label: "Net Revenue", num: true },
+      { key: "netPerDay", label: "Net / Day", num: true },
+      { key: "kilometers", label: "KM", num: true },
+      { key: "revPerKm", label: "Rev / km", num: true },
+      { key: "costPerKm", label: "Cost / km", num: true },
+      { key: "fuelRatioPct", label: "Fuel %", num: true }
+    ];
+
+    // Driver mapping table rows
+    const riderSelectOpts = [...state.allRiders]
+      .sort((a, b) => a.rider.localeCompare(b.rider))
+      .map(r => ({ key: r.phoneKey || r.nameKey, label: `${r.rider}${r.bike ? ` (${r.bike})` : ""}` }));
+    const shownDrivers = state.costPrefs.mapFilter === "unmatched"
+      ? data.driverRows.filter(d => d.matchSource === "unmatched" || d.matchSource === "manual_missing")
+      : data.driverRows;
+
+    bodyEl.innerHTML = `
+      ${briefHtml}
+      ${heroHtml}
+
+      <div class="charts-grid">
+        <section class="card panel chart-card chart-wide">
+          <div class="panel-header">
+            <div>
+              <h3>Daily Revenue vs. Petrol Cost &amp; Net Revenue</h3>
+              <p class="panel-sub">Compares daily petrol spend (BS converted to AD) against daily rider revenue when daily CSVs are loaded.</p>
+            </div>
+          </div>
+          <div id="chart-cost-daily" class="chart-container"></div>
+        </section>
+
+        <section class="card panel chart-card chart-wide">
+          <div class="panel-header">
+            <div>
+              <h3>Per-Rider Net Revenue &amp; Petrol Burn Leaderboard</h3>
+              <p class="panel-sub">Click any rider bar to open their 1-on-1 Scorecard with full fuel ticket history.</p>
+            </div>
+            <div class="chart-controls no-print">
+              <select id="cost-chart-mode">
+                <option value="marginAsc" ${state.costPrefs.chartMode === "marginAsc" ? "selected" : ""}>Lowest Net / Highest Burn</option>
+                <option value="netDesc" ${state.costPrefs.chartMode === "netDesc" ? "selected" : ""}>Top Net Revenue</option>
+                <option value="fuelDesc" ${state.costPrefs.chartMode === "fuelDesc" ? "selected" : ""}>Highest Petrol Cost</option>
+              </select>
+            </div>
+          </div>
+          <div id="chart-cost-riders" class="chart-container"></div>
+        </section>
+      </div>
+
+      <section class="card panel">
+        <div class="panel-header">
+          <div>
+            <h3>Per-Rider Cost–Revenue Analysis (${rRows.length} riders)</h3>
+            <p class="panel-sub">Daily averages divide both Total Revenue and Petrol Cost by each rider's Active Days · Click any column to sort · Click row for 1-on-1 Scorecard.</p>
+          </div>
+          <div class="chip-tabs no-print">
+            <button class="chip ${state.costPrefs.riderFilter === "all" ? "active" : ""}" data-cost-rfilter="all" type="button">All (${data.riderCostRows.length})</button>
+            <button class="chip ${state.costPrefs.riderFilter === "withFuel" ? "active" : ""}" data-cost-rfilter="withFuel" type="button">With Fuel (${withFuelRows.length})</button>
+            <button class="chip ${state.costPrefs.riderFilter === "negativeNet" ? "active" : ""}" data-cost-rfilter="negativeNet" type="button">Negative Net (${data.riderCostRows.filter(x => x.netProfit < 0).length})</button>
+            <button class="chip ${state.costPrefs.riderFilter === "highRatio" ? "active" : ""}" data-cost-rfilter="highRatio" type="button">Fuel &gt; 35% (${data.riderCostRows.filter(x => x.fuelRatioPct > 35 && x.fills > 0).length})</button>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                ${costCols.map(c => `
+                  <th class="${c.num ? "num" : ""} ${sk === c.key ? (state.costPrefs.sortDir === "asc" ? "sorted-asc" : "sorted-desc") : ""}" data-cost-sort="${c.key}">
+                    ${escHtml(c.label)}
+                  </th>
+                `).join("")}
+                <th>Vehicles</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rRows.length ? rRows.map((row, idx) => `
+                <tr class="clickable-row" data-cost-open-rider="${escHtml(row.riderObj.id)}">
+                  <td style="color:#64748b">${idx + 1}</td>
+                  <td>
+                    <strong>${escHtml(row.rider)}</strong>
+                    ${row.workStatus !== "working" ? ` <span class="pill ${row.workStatusPillCls}" style="padding:1px 6px;font-size:10px">${escHtml(row.workStatusLabel)}</span>` : ""}
+                    ${row.zeroRideBurn ? ` <span class="pill pill-bad" style="padding:1px 6px;font-size:10px">0 Rides</span>` : ""}
+                  </td>
+                  <td class="num">${row.activeDays}d</td>
+                  <td class="num"><strong>${fmtNPR(row.selectedRevenue, 0)}</strong></td>
+                  <td class="num">${row.revPerDay !== null ? fmtNPR(row.revPerDay, 0) : "—"}</td>
+                  <td class="num" style="color:${row.fuelCost > 0 ? "#dc2626" : "#64748b"}" title="${row.fills} fills · ${fmtNum(row.litres, 1)} L"><strong>${fmtNPR(row.fuelCost, 0)}</strong></td>
+                  <td class="num" style="color:${row.fuelCost > 0 && row.costPerDay !== null ? "#dc2626" : "#64748b"}">${row.costPerDay !== null ? fmtNPR(row.costPerDay, 0) : "—"}</td>
+                  <td class="num" style="color:${row.netProfit >= 0 ? "#059669" : "#dc2626"}"><strong>${fmtNPR(row.netProfit, 0)}</strong></td>
+                  <td class="num" style="color:${row.netPerDay === null ? "#64748b" : (row.netPerDay >= 0 ? "#059669" : "#dc2626")}">${row.netPerDay !== null ? fmtNPR(row.netPerDay, 0) : "—"}</td>
+                  <td class="num">${fmtNum(row.kilometers, 1)}</td>
+                  <td class="num">${row.revPerKm !== null ? fmtNPR(row.revPerKm, 2) : "—"}</td>
+                  <td class="num">${row.fuelCostPerKm !== null ? fmtNPR(row.fuelCostPerKm, 2) : "—"}</td>
+                  <td class="num">${row.fills > 0 ? `${row.fuelRatioPct.toFixed(1)}%` : "—"}</td>
+                  <td><code>${escHtml(row.vehiclesUsed.join(", ") || getBikeSuffix4(row.riderObj.bike) || "—")}</code></td>
+                </tr>
+              `).join("") : `<tr><td colspan="14" style="text-align:center;padding:20px;color:#64748b">No riders match this filter.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card panel">
+        <div class="panel-header">
+          <div>
+            <h3>Per-Bike Cost–Revenue &amp; KM Efficiency (${bRows.length} bikes)</h3>
+            <p class="panel-sub">Total &amp; per-active-day revenue, petrol cost, net revenue, and Rev/km vs Cost/km grouped by bike across rider switches.</p>
+          </div>
+          <div class="chip-tabs no-print">
+            <button class="chip ${state.costPrefs.bikeFilter === "all" ? "active" : ""}" data-bike-filter="all" type="button">All (${data.bikeRows.length})</button>
+            <button class="chip ${state.costPrefs.bikeFilter === "withFuel" ? "active" : ""}" data-bike-filter="withFuel" type="button">With Fuel (${withFuelBikes.length})</button>
+            <button class="chip ${state.costPrefs.bikeFilter === "negativeNet" ? "active" : ""}" data-bike-filter="negativeNet" type="button">Negative Net (${data.bikeRows.filter(x => x.netProfit < 0).length})</button>
+            <button class="chip ${state.costPrefs.bikeFilter === "highRatio" ? "active" : ""}" data-bike-filter="highRatio" type="button">Fuel &gt; 35% (${data.bikeRows.filter(x => x.fuelRatioPct > 35 && x.fills > 0).length})</button>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                ${bikeCols.map(c => `
+                  <th class="${c.num ? "num" : ""} ${bsk === c.key ? (state.costPrefs.bikeSortDir === "asc" ? "sorted-asc" : "sorted-desc") : ""}" data-bike-sort="${c.key}">
+                    ${escHtml(c.label)}
+                  </th>
+                `).join("")}
+                <th>Riders / Drivers</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${bRows.length ? bRows.map((b, idx) => `
+                <tr>
+                  <td style="color:#64748b">${idx + 1}</td>
+                  <td title="${escHtml(b.fullPlates.join(", ") || b.bike)}"><code>${escHtml(b.bike)}</code></td>
+                  <td class="num">${b.activeDays}d</td>
+                  <td class="num"><strong>${fmtNPR(b.revenue, 0)}</strong></td>
+                  <td class="num">${b.revPerDay !== null ? fmtNPR(b.revPerDay, 0) : "—"}</td>
+                  <td class="num" style="color:${b.fuelCost > 0 ? "#dc2626" : "#64748b"}" title="${b.fills} fills · ${fmtNum(b.litres, 1)} L"><strong>${fmtNPR(b.fuelCost, 0)}</strong></td>
+                  <td class="num" style="color:${b.fuelCost > 0 && b.costPerDay !== null ? "#dc2626" : "#64748b"}">${b.costPerDay !== null ? fmtNPR(b.costPerDay, 0) : "—"}</td>
+                  <td class="num" style="color:${b.netProfit >= 0 ? "#059669" : "#dc2626"}"><strong>${fmtNPR(b.netProfit, 0)}</strong></td>
+                  <td class="num" style="color:${b.netPerDay === null ? "#64748b" : (b.netPerDay >= 0 ? "#059669" : "#dc2626")}">${b.netPerDay !== null ? fmtNPR(b.netPerDay, 0) : "—"}</td>
+                  <td class="num">${fmtNum(b.kilometers, 1)}</td>
+                  <td class="num">${b.revPerKm !== null ? fmtNPR(b.revPerKm, 2) : "—"}</td>
+                  <td class="num">${b.costPerKm !== null ? fmtNPR(b.costPerKm, 2) : "—"}</td>
+                  <td class="num">${b.fills > 0 ? `${b.fuelRatioPct.toFixed(1)}%` : "—"}</td>
+                  <td style="font-size:12px;color:#475569">${escHtml(b.people.join(", ") || "—")}</td>
+                </tr>
+              `).join("") : `<tr><td colspan="14" style="text-align:center;padding:20px;color:#64748b">No bikes match this filter.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card panel" id="cost-mapping-panel">
+        <div class="panel-header">
+          <div>
+            <h3>Rider Name Matching (<code>First Last</code> &harr; <code>Last First</code>) &amp; Manual Overrides</h3>
+            <p class="panel-sub">Automatically links Fuel Log driver names (with middle names &amp; spelling variants) to Yango CSV riders. Override any mismatch below.</p>
+          </div>
+          <div class="chip-tabs no-print">
+            <button class="chip ${state.costPrefs.mapFilter === "unmatched" ? "active" : ""}" data-cost-mfilter="unmatched" type="button">Unmatched Only (${data.unmatchedDriverCount})</button>
+            <button class="chip ${state.costPrefs.mapFilter === "all" ? "active" : ""}" data-cost-mfilter="all" type="button">All Fuel Drivers (${data.driverRows.length})</button>
+          </div>
+        </div>
+        <div class="mini-table-wrap">
+          ${shownDrivers.length ? `
+            <table>
+              <thead>
+                <tr>
+                  <th>Fuel Driver (Sheet)</th>
+                  <th>Vehicles</th>
+                  <th class="num">Fills</th>
+                  <th class="num">Petrol (Rs)</th>
+                  <th>Match Method</th>
+                  <th>Linked Yango Rider</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${shownDrivers.map(d => {
+                  const badgeCls = d.matchSource === "exact" || d.matchSource === "manual"
+                    ? "pill-ok"
+                    : (d.matchSource === "fuzzy" || d.matchSource === "middle_subset")
+                      ? "pill-info"
+                      : d.matchSource === "non_fleet"
+                        ? "pill-neutral"
+                        : "pill-bad";
+                  const badgeTxt = {
+                    exact: "Auto Exact",
+                    middle_subset: "Middle-Name Match",
+                    fuzzy: "Fuzzy / Variant",
+                    manual: "Manual Override",
+                    non_fleet: "Non-App / Spare",
+                    manual_missing: "Not in Active CSV",
+                    unmatched: "Unmatched"
+                  }[d.matchSource] || d.matchSource;
+                  const curManualVal = state.fuelMappings[d.driverKey]?.riderKey || "";
+                  const curAutoVal = d.matchedRider ? (d.matchedRider.phoneKey || d.matchedRider.nameKey) : "";
+                  const selVal = curManualVal || curAutoVal;
+                  return `
+                    <tr>
+                      <td><strong>${escHtml(d.driverRaw)}</strong></td>
+                      <td><code>${escHtml(d.vehicles.join(", ") || "—")}</code></td>
+                      <td class="num">${d.fills}</td>
+                      <td class="num"><strong>${fmtNPR(d.amount, 0)}</strong></td>
+                      <td><span class="pill ${badgeCls}">${escHtml(badgeTxt)}</span></td>
+                      <td>
+                        <select class="cost-map-select" data-fuel-map-driver="${escHtml(d.driverKey)}" data-fuel-map-raw="${escHtml(d.driverRaw)}">
+                          <option value="">Auto Match (${d.matchedRider ? escHtml(d.matchedRider.rider) : "Unmatched"})</option>
+                          <option value="__NON_FLEET__" ${curManualVal === "__NON_FLEET__" ? "selected" : ""}>Mark Non-App / Spare Driver</option>
+                          ${riderSelectOpts.map(opt => `<option value="${escHtml(opt.key)}" ${selVal === opt.key ? "selected" : ""}>${escHtml(opt.label)}</option>`).join("")}
+                        </select>
+                      </td>
+                    </tr>
+                  `;
+                }).join("")}
+              </tbody>
+            </table>
+          ` : `<p class="muted-note" style="margin:6px 0">All ${data.driverRows.length} fuel log driver(s) matched cleanly to your active rider roster!</p>`}
+        </div>
+      </section>
+    `;
+
+    // Render SVG Charts
+    const dailyChartWrap = document.getElementById("chart-cost-daily");
+    if (dailyChartWrap) {
+      const svg = buildCostDailyChartSVG(data);
+      if (typeof svg === "string") dailyChartWrap.innerHTML = svg;
+      else dailyChartWrap.appendChild(svg);
+    }
+    const riderChartWrap = document.getElementById("chart-cost-riders");
+    if (riderChartWrap) {
+      const svg = buildCostRiderChartSVG(data);
+      if (typeof svg === "string") riderChartWrap.innerHTML = svg;
+      else riderChartWrap.appendChild(svg);
+    }
+
+    // Bind dynamic Cost & Revenue controls
+    document.getElementById("cost-chart-mode")?.addEventListener("change", e => {
+      state.costPrefs.chartMode = e.target.value;
+      renderCostTab(state.filteredRiders);
+    });
+    bodyEl.querySelectorAll("[data-cost-rfilter]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        state.costPrefs.riderFilter = btn.dataset.costRfilter;
+        renderCostTab(state.filteredRiders);
+      });
+    });
+    bodyEl.querySelectorAll("[data-cost-mfilter]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        state.costPrefs.mapFilter = btn.dataset.costMfilter;
+        renderCostTab(state.filteredRiders);
+      });
+    });
+    bodyEl.querySelectorAll("[data-bike-filter]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        state.costPrefs.bikeFilter = btn.dataset.bikeFilter;
+        renderCostTab(state.filteredRiders);
+      });
+    });
+    bodyEl.querySelectorAll("[data-bike-sort]").forEach(th => {
+      th.addEventListener("click", () => {
+        const k = th.dataset.bikeSort;
+        if (state.costPrefs.bikeSortKey === k) state.costPrefs.bikeSortDir = state.costPrefs.bikeSortDir === "asc" ? "desc" : "asc";
+        else { state.costPrefs.bikeSortKey = k; state.costPrefs.bikeSortDir = k === "bike" ? "asc" : "desc"; }
+        renderCostTab(state.filteredRiders);
+      });
+    });
+    bodyEl.querySelectorAll("[data-cost-sort]").forEach(th => {
+      th.addEventListener("click", () => {
+        const k = th.dataset.costSort;
+        if (state.costPrefs.sortKey === k) state.costPrefs.sortDir = state.costPrefs.sortDir === "asc" ? "desc" : "asc";
+        else { state.costPrefs.sortKey = k; state.costPrefs.sortDir = k === "rider" ? "asc" : "desc"; }
+        renderCostTab(state.filteredRiders);
+      });
+    });
+    bodyEl.querySelectorAll("[data-cost-open-rider]").forEach(tr => {
+      tr.addEventListener("click", () => openRiderProfile(tr.dataset.costOpenRider));
+    });
+    bodyEl.querySelectorAll("[data-fuel-map-driver]").forEach(sel => {
+      sel.addEventListener("change", () => {
+        const dKey = sel.dataset.fuelMapDriver;
+        const dRaw = sel.dataset.fuelMapRaw;
+        const val = sel.value;
+        if (!val) {
+          delete state.fuelMappings[dKey];
+        } else {
+          state.fuelMappings[dKey] = {
+            driverKey: dKey,
+            driverRaw: dRaw,
+            riderKey: val,
+            updatedAt: new Date().toISOString()
+          };
+        }
+        saveFuelMappingsToStorage();
+        renderCostTab(state.filteredRiders);
+        renderRiderScorecard();
+      });
+    });
+    state._lastCostAnalysisData = data;
+  }
+
+  async function handleFuelFileObjects(files) {
+    let totalLoaded = 0;
+    let totalPlaceholders = 0;
+    for (const file of files) {
+      const lower = file.name.toLowerCase();
+      if (lower.endsWith(".xlsx") || lower.endsWith(".xlsm")) {
+        const buf = await file.arrayBuffer();
+        let parsedSheet = null;
+        if (state.hasFuelApi && window.location.protocol.startsWith("http")) {
+          try {
+            const bytes = new Uint8Array(buf);
+            let bin = "";
+            for (let i = 0; i < bytes.length; i += 0x8000) {
+              bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+            }
+            const resp = await fetch("/api/fuel-parse-xlsx", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ fileName: file.name, contentBase64: btoa(bin) })
+            });
+            if (resp.ok) {
+              const json = await resp.json();
+              if (json?.ok && Array.isArray(json.rows)) parsedSheet = json;
+            }
+          } catch {
+            // Fallback to pure-JS parser
+          }
+        }
+        if (!parsedSheet) {
+          parsedSheet = await parseXlsxBufferJS(buf);
+        }
+        const { entries, skippedPlaceholders } = parseFuelLogMatrix(parsedSheet.rows, file.name, parsedSheet.sheetName);
+        upsertFuelEntries(entries, file.name, parsedSheet.sheetName);
+        totalLoaded += entries.length;
+        totalPlaceholders += skippedPlaceholders;
+      } else if (lower.endsWith(".csv")) {
+        const text = await file.text();
+        const matrix = parseCSVRows(text);
+        const { entries, skippedPlaceholders } = parseFuelLogMatrix(matrix, file.name, "CSV");
+        upsertFuelEntries(entries, file.name, "CSV");
+        totalLoaded += entries.length;
+        totalPlaceholders += skippedPlaceholders;
+      }
+    }
+    if (totalLoaded > 0) {
+      renderAll();
+      if (state.activeTab !== "cost") switchTab("cost");
+    }
+    return { totalLoaded, totalPlaceholders };
+  }
+
+  // =========================================================================
+  // 11C. GATE & TIME ANALYSIS TAB (EXIT/ENTRY, HRS OUTSIDE VS WORKING HRS)
+  // =========================================================================
+  function computeTimeGateAnalysis(riders) {
+    const gateRiders = (riders || []).filter(r => r.hasTimeTelemetry);
+    if (!gateRiders.length) return null;
+
+    const activeOrOut = gateRiders.filter(r => (r.hrsOutside || 0) > 0 || r.onlineHours > 0 || r.exitMinutes !== null || r.activeDays > 0);
+    const totalHrsOutside = sum(gateRiders.map(r => r.hrsOutside || 0));
+    const totalWorkingHours = sum(gateRiders.map(r => r.onlineHours || 0));
+    const totalDiffHours = Math.round((totalHrsOutside - totalWorkingHours) * 100) / 100;
+    const totalGateDays = sum(gateRiders.map(r => r.gateDays || 0));
+    const totalActiveDays = sum(gateRiders.map(r => r.activeDays || 0));
+    const totalCash = sum(gateRiders.map(r => r.cash || 0));
+
+    const flaggedRiders = gateRiders.filter(r => r.isOutsideFlagged);
+    const zeroWorkFlagged = flaggedRiders.filter(r => (r.onlineHours || 0) === 0);
+    const totalFlaggedDays = sum(gateRiders.map(r => r.flaggedOutsideDays || (r.isOutsideFlagged ? 1 : 0)));
+
+    const denomDays = totalGateDays > 0 ? totalGateDays : Math.max(1, totalActiveDays);
+    const avgOutsidePerDay = totalHrsOutside / denomDays;
+    const avgWorkingPerDay = totalWorkingHours / denomDays;
+    const avgDiffPerDay = totalDiffHours / denomDays;
+    const cashPerWorkingHr = totalWorkingHours > 0 ? totalCash / totalWorkingHours : null;
+    const cashPerOutsideHr = totalHrsOutside > 0 ? totalCash / totalHrsOutside : null;
+    const hrEfficiencyPct = cashPerWorkingHr && cashPerOutsideHr ? (cashPerOutsideHr / cashPerWorkingHr) * 100 : null;
+
+    const exitMins = gateRiders.map(r => r.exitMinutes).filter(m => m !== null && m !== undefined);
+    const entryMins = gateRiders.map(r => r.entryMinutes).filter(m => m !== null && m !== undefined);
+    const avgExitTime = exitMins.length ? formatMinutesToTime12h(mean(exitMins)) : "—";
+    const avgEntryTime = entryMins.length ? formatMinutesToTime12h(computeAverageEntryMinutes(exitMins, entryMins)) : "—";
+
+    const exitBandDefs = [
+      { id: "before8", label: "Before 8:00 AM", match: r => r.exitMinutes !== null && r.exitMinutes < 480, color: "#059669" },
+      { id: "8to10", label: "8:00 – 10:00 AM", match: r => r.exitMinutes !== null && r.exitMinutes >= 480 && r.exitMinutes < 600, color: "#2563eb" },
+      { id: "10to12", label: "10:00 AM – 12:00 PM", match: r => r.exitMinutes !== null && r.exitMinutes >= 600 && r.exitMinutes < 720, color: "#d97706" },
+      { id: "after12", label: "12:00 PM & Later", match: r => r.exitMinutes !== null && r.exitMinutes >= 720, color: "#dc2626" },
+      { id: "noneOut", label: "No Exit Time (Out)", match: r => r.exitMinutes === null && ((r.hrsOutside || 0) > 0 || r.activeDays > 0), color: "#64748b" }
+    ];
+
+    const exitBands = exitBandDefs.map(def => {
+      const grp = gateRiders.filter(def.match);
+      const grpCash = sum(grp.map(x => x.cash || 0));
+      const grpOut = sum(grp.map(x => x.hrsOutside || 0));
+      const grpWork = sum(grp.map(x => x.onlineHours || 0));
+      const grpDailyCash = grp.map(x => (x.gateDays > 0 ? x.cash / x.gateDays : (x.activeDays > 0 ? x.cash / x.activeDays : x.cash)));
+      const grpDailyWork = grp.map(x => (x.gateDays > 0 ? x.onlineHours / x.gateDays : (x.activeDays > 0 ? x.onlineHours / x.activeDays : x.onlineHours)));
+      const grpDailyOut = grp.map(x => x.avgHrsOutsidePerDay !== null ? x.avgHrsOutsidePerDay : (x.hrsOutside || 0));
+      const grpDailyDiff = grp.map(x => x.avgOutsideDiffPerDay !== null ? x.avgOutsideDiffPerDay : (x.outsideDiff || 0));
+      return {
+        id: def.id,
+        label: def.label,
+        color: def.color,
+        count: grp.length,
+        avgCashPerDay: grp.length ? mean(grpDailyCash) : 0,
+        avgWorkingPerDay: grp.length ? mean(grpDailyWork) : 0,
+        avgOutsidePerDay: grp.length ? mean(grpDailyOut) : 0,
+        avgDiffPerDay: grp.length ? mean(grpDailyDiff) : 0,
+        cashPerWorkHr: grpWork > 0 ? grpCash / grpWork : 0,
+        cashPerOutHr: grpOut > 0 ? grpCash / grpOut : 0,
+        flaggedCount: grp.filter(x => x.isOutsideFlagged).length
+      };
+    }).filter(b => b.count > 0);
+
+    const outDurationPool = gateRiders.filter(r => (r.avgHrsOutsidePerDay ?? r.hrsOutside ?? 0) > 0);
+    const outBandDefs = [
+      { id: "0_4", label: "0 – 4 hrs Outside", match: h => h > 0 && h < 4, color: "#64748b" },
+      { id: "4_8", label: "4 – 8 hrs Outside", match: h => h >= 4 && h < 8, color: "#d97706" },
+      { id: "8_11", label: "8 – 11 hrs Outside", match: h => h >= 8 && h < 11, color: "#2563eb" },
+      { id: "11plus", label: "11+ hrs Outside", match: h => h >= 11, color: "#059669" }
+    ];
+    const outsideBands = outBandDefs.map(def => {
+      const grp = outDurationPool.filter(r => def.match(r.avgHrsOutsidePerDay ?? r.hrsOutside ?? 0));
+      const grpDailyCash = grp.map(x => (x.gateDays > 0 ? x.cash / x.gateDays : (x.activeDays > 0 ? x.cash / x.activeDays : x.cash)));
+      const grpDailyWork = grp.map(x => (x.gateDays > 0 ? x.onlineHours / x.gateDays : (x.activeDays > 0 ? x.onlineHours / x.activeDays : x.onlineHours)));
+      const grpDailyOut = grp.map(x => x.avgHrsOutsidePerDay !== null ? x.avgHrsOutsidePerDay : (x.hrsOutside || 0));
+      const grpDailyDiff = grp.map(x => x.avgOutsideDiffPerDay !== null ? x.avgOutsideDiffPerDay : (x.outsideDiff || 0));
+      return {
+        id: def.id,
+        label: def.label,
+        color: def.color,
+        count: grp.length,
+        avgCashPerDay: grp.length ? mean(grpDailyCash) : 0,
+        avgWorkingPerDay: grp.length ? mean(grpDailyWork) : 0,
+        avgOutsidePerDay: grp.length ? mean(grpDailyOut) : 0,
+        avgDiffPerDay: grp.length ? mean(grpDailyDiff) : 0,
+        flaggedCount: grp.filter(x => x.isOutsideFlagged).length
+      };
+    });
+
+    const before8Band = exitBands.find(b => b.id === "before8") || null;
+    const after12Band = exitBands.find(b => b.id === "after12") || null;
+    const lateRidersPool = gateRiders.filter(r => r.exitMinutes !== null && r.exitMinutes >= 600);
+    const lateAvgCash = lateRidersPool.length
+      ? mean(lateRidersPool.map(x => (x.gateDays > 0 ? x.cash / x.gateDays : (x.activeDays > 0 ? x.cash / x.activeDays : x.cash))))
+      : null;
+
+    const hasVehicleTypes = gateRiders.some(r => r.vehicleType);
+
+    return {
+      gateRiders,
+      activeOrOut,
+      totalHrsOutside,
+      totalWorkingHours,
+      totalDiffHours,
+      totalGateDays,
+      totalActiveDays,
+      totalCash,
+      avgOutsidePerDay,
+      avgWorkingPerDay,
+      avgDiffPerDay,
+      cashPerWorkingHr,
+      cashPerOutsideHr,
+      hrEfficiencyPct,
+      avgExitTime,
+      avgEntryTime,
+      flaggedRiders,
+      zeroWorkFlagged,
+      totalFlaggedDays,
+      exitBands,
+      outsideBands,
+      before8Band,
+      after12Band,
+      lateAvgCash,
+      hasVehicleTypes
+    };
+  }
+
+  function buildExitTimeChartSVG(data) {
+    const bands = data.exitBands;
+    if (!bands.length) return `<p class="muted-note">No riders with Exit Time or Gate Hours in current filter.</p>`;
+
+    const width = 900, height = 300, padL = 72, padR = 24, padT = 32, padB = 64;
+    const plotW = width - padL - padR, plotH = height - padT - padB;
+    const maxCash = Math.max(...bands.map(b => b.avgCashPerDay), 1000) * 1.18;
+    const stepW = plotW / bands.length;
+    const barW = Math.min(68, stepW * 0.48);
+    const yPos = v => padT + plotH - (Math.max(0, v) / maxCash) * plotH;
+
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+
+    for (let i = 0; i <= 4; i++) {
+      const val = (maxCash / 4) * i;
+      const y = yPos(val);
+      const gl = document.createElementNS(svgNS, "line");
+      gl.setAttribute("x1", padL); gl.setAttribute("x2", padL + plotW);
+      gl.setAttribute("y1", y); gl.setAttribute("y2", y);
+      gl.setAttribute("stroke", "#e2e8f0");
+      svg.appendChild(gl);
+      const tl = document.createElementNS(svgNS, "text");
+      tl.setAttribute("x", padL - 8); tl.setAttribute("y", y + 4);
+      tl.setAttribute("text-anchor", "end"); tl.setAttribute("font-size", "10.5"); tl.setAttribute("fill", "#64748b");
+      tl.textContent = fmtNum(val, 0);
+      svg.appendChild(tl);
+    }
+
+    bands.forEach((b, idx) => {
+      const cx = padL + idx * stepW + stepW / 2;
+      const g = document.createElementNS(svgNS, "g");
+      g.setAttribute("class", "svg-interactive");
+
+      const h = Math.max(3, (b.avgCashPerDay / maxCash) * plotH);
+      const rect = document.createElementNS(svgNS, "rect");
+      rect.setAttribute("x", cx - barW / 2);
+      rect.setAttribute("y", yPos(b.avgCashPerDay));
+      rect.setAttribute("width", barW);
+      rect.setAttribute("height", h);
+      rect.setAttribute("rx", 5);
+      rect.setAttribute("fill", b.color);
+      g.appendChild(rect);
+
+      const vTxt = document.createElementNS(svgNS, "text");
+      vTxt.setAttribute("x", cx);
+      vTxt.setAttribute("y", Math.max(padT + 10, yPos(b.avgCashPerDay) - 6));
+      vTxt.setAttribute("text-anchor", "middle");
+      vTxt.setAttribute("font-size", "11.5");
+      vTxt.setAttribute("font-weight", "800");
+      vTxt.setAttribute("fill", "#0f172a");
+      vTxt.textContent = fmtNPR(b.avgCashPerDay, 0);
+      g.appendChild(vTxt);
+
+      const xTxt = document.createElementNS(svgNS, "text");
+      xTxt.setAttribute("x", cx); xTxt.setAttribute("y", height - 36);
+      xTxt.setAttribute("text-anchor", "middle"); xTxt.setAttribute("font-size", "10.5"); xTxt.setAttribute("font-weight", "700"); xTxt.setAttribute("fill", "#0f172a");
+      xTxt.textContent = b.label;
+      g.appendChild(xTxt);
+
+      const subTxt = document.createElementNS(svgNS, "text");
+      subTxt.setAttribute("x", cx); subTxt.setAttribute("y", height - 18);
+      subTxt.setAttribute("text-anchor", "middle"); subTxt.setAttribute("font-size", "9.5"); subTxt.setAttribute("fill", "#475569");
+      subTxt.textContent = `${b.count}r · Out ${b.avgOutsidePerDay.toFixed(1)}h / Work ${b.avgWorkingPerDay.toFixed(1)}h`;
+      g.appendChild(subTxt);
+
+      bindTooltip(g, () => `
+        <div class="tt-title">${escHtml(b.label)} (${b.count} riders)</div>
+        <div class="tt-row"><span>Avg Cash / Day:</span><strong style="color:#6ee7b7">${fmtNPR(b.avgCashPerDay, 0)}</strong></div>
+        <div class="tt-row"><span>Avg Hrs Outside / d:</span><strong>${b.avgOutsidePerDay.toFixed(1)}h</strong></div>
+        <div class="tt-row"><span>Avg Working Hrs / d:</span><strong>${b.avgWorkingPerDay.toFixed(1)}h</strong></div>
+        <div class="tt-row"><span>Avg Gap (Out − Work):</span><strong style="color:${b.avgDiffPerDay > 2 ? "#fca5a5" : "#6ee7b7"}">${b.avgDiffPerDay >= 0 ? "+" : ""}${b.avgDiffPerDay.toFixed(1)}h</strong></div>
+        <div class="tt-row"><span>Flagged (&gt;+2h):</span><strong>${b.flaggedCount} / ${b.count}</strong></div>
+      `);
+      svg.appendChild(g);
+    });
+
+    svg.insertAdjacentHTML("beforeend", `
+      <text x="${padL}" y="16" font-size="11" font-weight="700" fill="#475569">Average Daily Cash (NPR) by Exit Time Window</text>
+    `);
+    return svg;
+  }
+
+  function buildOutsideVsCashScatterSVG(data) {
+    const pts = data.gateRiders.filter(r => (r.avgHrsOutsidePerDay ?? r.hrsOutside ?? 0) > 0 || r.onlineHours > 0);
+    if (!pts.length) return `<p class="muted-note">No riders with positive hours outside or online hours.</p>`;
+
+    const width = 900, height = 285, padL = 70, padR = 26, padT = 28, padB = 46;
+    const plotW = width - padL - padR, plotH = height - padT - padB;
+    const xVal = r => r.avgHrsOutsidePerDay !== null ? r.avgHrsOutsidePerDay : (r.hrsOutside || 0);
+    const yVal = r => r.gateDays > 0 ? (r.cash / r.gateDays) : (r.activeDays > 0 ? r.cash / r.activeDays : r.cash);
+    const maxX = Math.max(12, ...pts.map(xVal)) * 1.08;
+    const maxY = Math.max(2600, ...pts.map(yVal)) * 1.1;
+
+    const xPos = x => padL + (Math.max(0, x) / maxX) * plotW;
+    const yPos = y => padT + plotH - (Math.max(0, y) / maxY) * plotH;
+
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+
+    for (let i = 0; i <= 4; i++) {
+      const val = (maxY / 4) * i;
+      const y = yPos(val);
+      const gl = document.createElementNS(svgNS, "line");
+      gl.setAttribute("x1", padL); gl.setAttribute("x2", padL + plotW);
+      gl.setAttribute("y1", y); gl.setAttribute("y2", y);
+      gl.setAttribute("stroke", "#e2e8f0");
+      svg.appendChild(gl);
+      const tl = document.createElementNS(svgNS, "text");
+      tl.setAttribute("x", padL - 8); tl.setAttribute("y", y + 4);
+      tl.setAttribute("text-anchor", "end"); tl.setAttribute("font-size", "10.5"); tl.setAttribute("fill", "#64748b");
+      tl.textContent = `${fmtNum(val / 1000, 1)}k`;
+      svg.appendChild(tl);
+    }
+    for (let i = 0; i <= 5; i++) {
+      const val = (maxX / 5) * i;
+      const x = xPos(val);
+      const gl = document.createElementNS(svgNS, "line");
+      gl.setAttribute("x1", x); gl.setAttribute("x2", x);
+      gl.setAttribute("y1", padT); gl.setAttribute("y2", padT + plotH);
+      gl.setAttribute("stroke", "#e2e8f0");
+      svg.appendChild(gl);
+      const tl = document.createElementNS(svgNS, "text");
+      tl.setAttribute("x", x); tl.setAttribute("y", height - 22);
+      tl.setAttribute("text-anchor", "middle"); tl.setAttribute("font-size", "10.5"); tl.setAttribute("fill", "#64748b");
+      tl.textContent = `${val.toFixed(0)}h`;
+      svg.appendChild(tl);
+    }
+
+    const xLbl = document.createElementNS(svgNS, "text");
+    xLbl.setAttribute("x", padL + plotW / 2); xLbl.setAttribute("y", height - 6);
+    xLbl.setAttribute("text-anchor", "middle"); xLbl.setAttribute("font-size", "10.5"); xLbl.setAttribute("font-weight", "600"); xLbl.setAttribute("fill", "#475569");
+    xLbl.textContent = "Avg Hours Outside / Day";
+    svg.appendChild(xLbl);
+
+    pts.forEach(r => {
+      const gx = xVal(r);
+      const gy = yVal(r);
+      const g = document.createElementNS(svgNS, "g");
+      g.setAttribute("class", "svg-interactive");
+      g.addEventListener("click", () => openRiderProfile(r.id));
+
+      const dot = document.createElementNS(svgNS, "circle");
+      dot.setAttribute("cx", xPos(gx));
+      dot.setAttribute("cy", yPos(gy));
+      dot.setAttribute("r", r.isOutsideFlagged ? 6.5 : 5.5);
+      dot.setAttribute("fill", r.isOutsideFlagged ? "#dc2626" : "#059669");
+      dot.setAttribute("fill-opacity", "0.82");
+      dot.setAttribute("stroke", "#ffffff");
+      dot.setAttribute("stroke-width", "1.5");
+      g.appendChild(dot);
+
+      bindTooltip(g, () => `
+        <div class="tt-title">${escHtml(r.rider)}</div>
+        <div class="tt-sub">${r.exitTime ? `${escHtml(r.exitTime)} → ${escHtml(r.entryTime || "—")}` : "No exit timestamp"}</div>
+        <div class="tt-row"><span>Hrs Outside:</span><strong>${r.hrsOutside !== null ? fmtNum(r.hrsOutside, 1) + "h" : "—"}</strong></div>
+        <div class="tt-row"><span>Working Hrs:</span><strong>${fmtNum(r.onlineHours, 1)}h</strong></div>
+        <div class="tt-row"><span>Diff (Out − Work):</span><strong style="color:${r.isOutsideFlagged ? "#fca5a5" : "#6ee7b7"}">${r.outsideDiff !== null ? `${r.outsideDiff >= 0 ? "+" : ""}${fmtNum(r.outsideDiff, 1)}h` : "—"}</strong></div>
+        <div class="tt-row"><span>Avg Cash / Day:</span><strong>${fmtNPR(gy, 0)}</strong></div>
+      `);
+      svg.appendChild(g);
+    });
+
+    svg.insertAdjacentHTML("beforeend", `
+      <circle cx="${padL + 6}" cy="12" r="5" fill="#059669"></circle>
+      <text x="${padL + 16}" y="16" font-size="10.5" font-weight="700" fill="#059669">Clean (&le; +2h Gap)</text>
+      <circle cx="${padL + 150}" cy="12" r="5" fill="#dc2626"></circle>
+      <text x="${padL + 160}" y="16" font-size="10.5" font-weight="700" fill="#dc2626">Flagged (&gt; +2h Outside vs Working)</text>
+    `);
+    return svg;
+  }
+
+  function exportTimeGateCSV(rows) {
+    const headers = [
+      "Rider", "Vehicle Type", "Bike", "Active Days", "Gate Days",
+      "Exit Time", "Entry Time", "Hrs Outside", "Working Hrs (Online)",
+      "Diff (Outside - Working)", "Avg Hrs Outside/d", "Avg Diff/d",
+      "Flagged Days", "Status Flag", "Cash (NPR)", "Avg Cash/Gate Day",
+      "Cash / Working Hr", "Cash / Outside Hr"
+    ];
+    const lines = [headers.map(h => `"${h}"`).join(",")];
+    rows.forEach(r => {
+      const denom = r.gateDays > 0 ? r.gateDays : (r.activeDays > 0 ? r.activeDays : 0);
+      const cashPerGateD = denom > 0 ? r.cash / denom : null;
+      const flagTxt = r.isOutsideFlagged ? (r.onlineHours === 0 ? "Bike Out 0h Working" : "Flagged > +2h") : "Within 2h";
+      const vals = [
+        r.rider, r.vehicleType || "", r.bikeDisplay, r.activeDays, r.gateDays,
+        r.exitTime || "", r.entryTime || "",
+        r.hrsOutside !== null ? r.hrsOutside.toFixed(1) : "",
+        r.onlineHours.toFixed(1),
+        r.outsideDiff !== null ? r.outsideDiff.toFixed(1) : "",
+        r.avgHrsOutsidePerDay !== null ? r.avgHrsOutsidePerDay.toFixed(1) : "",
+        r.avgOutsideDiffPerDay !== null ? r.avgOutsideDiffPerDay.toFixed(1) : "",
+        r.flaggedOutsideDays || 0, flagTxt, r.cash.toFixed(0),
+        cashPerGateD !== null ? cashPerGateD.toFixed(0) : "",
+        r.cashPerHour > 0 ? r.cashPerHour.toFixed(1) : "",
+        r.outsideCashPerHour !== null ? r.outsideCashPerHour.toFixed(1) : ""
+      ];
+      lines.push(vals.map(v => `"${String(v).replace(/"/g, '""')}"`).join(","));
+    });
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `gate-time-analysis-${state.metadata.startDate || "report"}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function renderTimeTab(riders) {
+    const bodyEl = document.getElementById("time-content-body");
+    const badgeEl = document.getElementById("tab-badge-time");
+    const exportBtn = document.getElementById("btn-export-time-csv");
+    const bannerEl = document.getElementById("time-date-banner");
+
+    const data = computeTimeGateAnalysis(riders);
+    if (!data) {
+      if (badgeEl) badgeEl.textContent = "0";
+      if (exportBtn) exportBtn.classList.add("hidden");
+      if (bannerEl) bannerEl.textContent = "Upload a scorecard CSV containing Exit time, Entry time, and Hrs outside columns (such as your daily gate CSV export) to run this analysis.";
+      if (bodyEl) {
+        bodyEl.innerHTML = `
+          <section class="card panel cost-empty-state">
+            <h3>No Gate Time Columns in Loaded CSV</h3>
+            <p>
+              The currently active snapshot does not contain <code>Exit time</code>, <code>Entry time</code>, or <code>Hrs outside</code> columns.
+              Upload a CSV that includes gate exit/entry columns to flag <strong>Hrs Outside &gt; Working Hours + 2 hrs</strong> and analyze cash collection vs. exit time.
+            </p>
+          </section>
+        `;
+      }
+      return;
+    }
+
+    if (badgeEl) badgeEl.textContent = String(data.flaggedRiders.length);
+    if (exportBtn) exportBtn.classList.remove("hidden");
+    if (bannerEl) {
+      bannerEl.textContent = `Showing ${data.gateRiders.length} riders for ${state.metadata.period} · ${data.flaggedRiders.length} flagged (> +2.0 hrs outside vs. working hours).`;
+    }
+
+    let tablePool = [...data.gateRiders];
+    if (state.timePrefs.vehicleFilter !== "all") {
+      tablePool = tablePool.filter(r => r.vehicleType === state.timePrefs.vehicleFilter);
+    }
+    if (state.timePrefs.filter === "flagged") tablePool = tablePool.filter(r => r.isOutsideFlagged);
+    else if (state.timePrefs.filter === "zeroOnline") tablePool = tablePool.filter(r => r.isOutsideFlagged && r.onlineHours === 0);
+    else if (state.timePrefs.filter === "clean") tablePool = tablePool.filter(r => !r.isOutsideFlagged);
+    else if (state.timePrefs.filter === "early") tablePool = tablePool.filter(r => r.exitMinutes !== null && r.exitMinutes < 480);
+    else if (state.timePrefs.filter === "late") tablePool = tablePool.filter(r => r.exitMinutes !== null && r.exitMinutes >= 600);
+
+    const getAvgCashPerGate = r => {
+      const d = r.gateDays > 0 ? r.gateDays : (r.activeDays > 0 ? r.activeDays : 0);
+      return d > 0 ? r.cash / d : null;
+    };
+    const sk = state.timePrefs.sortKey || "outsideDiff";
+    const sd = state.timePrefs.sortDir === "asc" ? 1 : -1;
+    tablePool.sort((a, b) => {
+      let av, bv;
+      if (sk === "avgCashGate") { av = getAvgCashPerGate(a); bv = getAvgCashPerGate(b); }
+      else { av = a[sk]; bv = b[sk]; }
+      if (av === null || av === undefined) return 1;
+      if (bv === null || bv === undefined) return -1;
+      if (typeof av === "string" && typeof bv === "string") return sd * av.localeCompare(bv);
+      return sd * (av - bv);
+    });
+    state._lastTimeGateRows = tablePool;
+
+    const exitSpreadTxt = (data.before8Band && data.lateAvgCash !== null)
+      ? `<strong style="color:#059669">${fmtNPR(data.before8Band.avgCashPerDay, 0)}/d</strong> (&lt;8 AM) vs. <strong style="color:#dc2626">${fmtNPR(data.lateAvgCash, 0)}/d</strong> (&ge;10 AM)`
+      : `Avg exit <strong>${escHtml(data.avgExitTime)}</strong> · Avg entry <strong>${escHtml(data.avgEntryTime)}</strong>`;
+
+    const briefHtml = `
+      <article class="brief-banner">
+        <div>
+          <h3>Gate Hours vs. Working Hours Brief · ${escHtml(state.metadata.period)}</h3>
+          <p>
+            Fleet logged <strong>${fmtNum(data.totalHrsOutside, 1)} hrs outside</strong> (<strong>${fmtNum(data.avgOutsidePerDay, 1)}h/gate day</strong>) vs.
+            <strong>${fmtNum(data.totalWorkingHours, 1)} working hours</strong> (<strong>${fmtNum(data.avgWorkingPerDay, 1)}h/d</strong>) — a total unworked outside gap of
+            <strong>${data.totalDiffHours >= 0 ? "+" : ""}${fmtNum(data.totalDiffHours, 1)} hrs</strong> (<strong>${data.avgDiffPerDay >= 0 ? "+" : ""}${fmtNum(data.avgDiffPerDay, 1)}h/d</strong>).
+            <strong>${data.flaggedRiders.length} of ${data.gateRiders.length} riders</strong> exceeded working hours by <strong>&gt; 2.0 hrs</strong>
+            (${data.zeroWorkFlagged.length} took bikes outside &gt;2h with 0 working hrs).
+            Exit timing cash impact: ${exitSpreadTxt}.
+          </p>
+        </div>
+        <div class="brief-stats">
+          <div class="brief-stat-item">
+            <div class="brief-stat-label">Avg Hrs Outside</div>
+            <div class="brief-stat-val">${fmtNum(data.avgOutsidePerDay, 1)}h/d</div>
+          </div>
+          <div class="brief-stat-item">
+            <div class="brief-stat-label">Avg Working Hrs</div>
+            <div class="brief-stat-val">${fmtNum(data.avgWorkingPerDay, 1)}h/d</div>
+          </div>
+          <div class="brief-stat-item">
+            <div class="brief-stat-label">Avg Gap (Out − Work)</div>
+            <div class="brief-stat-val">${data.avgDiffPerDay >= 0 ? "+" : ""}${fmtNum(data.avgDiffPerDay, 1)}h/d</div>
+          </div>
+        </div>
+      </article>
+    `;
+
+    const heroHtml = `
+      <div class="hero-kpi-grid cost-hero-grid">
+        <div class="hero-kpi kpi-blue">
+          <div class="kpi-label">Hours Outside (Total &amp; /Day)</div>
+          <div class="kpi-value">${fmtNum(data.totalHrsOutside, 1)}h</div>
+          <div class="kpi-sub">Avg ${fmtNum(data.avgOutsidePerDay, 1)}h / gate day (${data.totalGateDays} gate d)</div>
+        </div>
+        <div class="hero-kpi kpi-emerald">
+          <div class="kpi-label">Working Hours (Total &amp; /Day)</div>
+          <div class="kpi-value">${fmtNum(data.totalWorkingHours, 1)}h</div>
+          <div class="kpi-sub">Avg ${fmtNum(data.avgWorkingPerDay, 1)}h / gate d · ${data.totalActiveDays} active d</div>
+        </div>
+        <div class="hero-kpi ${data.avgDiffPerDay > 2 ? "kpi-coral" : "kpi-amber"}">
+          <div class="kpi-label">Difference (Outside − Working)</div>
+          <div class="kpi-value">${data.totalDiffHours >= 0 ? "+" : ""}${fmtNum(data.totalDiffHours, 1)}h</div>
+          <div class="kpi-sub">Avg ${data.avgDiffPerDay >= 0 ? "+" : ""}${fmtNum(data.avgDiffPerDay, 1)}h / gate day</div>
+        </div>
+        <div class="hero-kpi ${data.flaggedRiders.length ? "kpi-coral" : "kpi-emerald"}">
+          <div class="kpi-label">Flagged (&gt; +2.0h Gap)</div>
+          <div class="kpi-value">${data.flaggedRiders.length} riders</div>
+          <div class="kpi-sub">${data.zeroWorkFlagged.length} w/ 0h work · ${data.totalFlaggedDays} flagged day(s)</div>
+        </div>
+        <div class="hero-kpi kpi-navy">
+          <div class="kpi-label">Avg Exit &amp; Entry Time</div>
+          <div class="kpi-value" style="font-size:18px">${escHtml(data.avgExitTime)} &rarr; ${escHtml(data.avgEntryTime)}</div>
+          <div class="kpi-sub">${data.before8Band ? `&lt;8 AM avg ${fmtNPR(data.before8Band.avgCashPerDay, 0)}/d` : "Exit window distribution"}${data.after12Band ? ` · &ge;12 PM ${fmtNPR(data.after12Band.avgCashPerDay, 0)}/d` : ""}</div>
+        </div>
+        <div class="hero-kpi kpi-blue">
+          <div class="kpi-label">Cash / Outside Hr vs. Working</div>
+          <div class="kpi-value">${data.cashPerOutsideHr !== null ? `${fmtNPR(data.cashPerOutsideHr, 0)}/h` : "—"}</div>
+          <div class="kpi-sub">Working rate: ${data.cashPerWorkingHr !== null ? `${fmtNPR(data.cashPerWorkingHr, 0)}/h` : "—"}${data.hrEfficiencyPct !== null ? ` (${data.hrEfficiencyPct.toFixed(0)}% capture)` : ""}</div>
+        </div>
+      </div>
+    `;
+
+    const timeCols = [
+      { key: "rider", label: "Rider", num: false },
+      { key: "vehicleType", label: "Type / Bike", num: false },
+      { key: "exitMinutes", label: "Exit", num: false },
+      { key: "entryMinutes", label: "Entry", num: false },
+      { key: "gateDays", label: "Act / Gate d", num: true },
+      { key: "hrsOutside", label: "Hrs Outside", num: true },
+      { key: "onlineHours", label: "Working Hrs", num: true },
+      { key: "outsideDiff", label: "Diff (Out − Work)", num: true },
+      { key: "avgOutsideDiffPerDay", label: "Diff / Day", num: true },
+      { key: "cash", label: "Cash", num: true },
+      { key: "avgCashGate", label: "Avg Cash / d", num: true },
+      { key: "cashPerHour", label: "NPR / Work Hr", num: true },
+      { key: "outsideCashPerHour", label: "NPR / Out Hr", num: true }
+    ];
+
+    bodyEl.innerHTML = `
+      ${briefHtml}
+      ${heroHtml}
+
+      <div class="charts-grid">
+        <section class="card panel chart-card chart-wide">
+          <div class="panel-header">
+            <div>
+              <h3>How Exit Time Affects Cash Collection &amp; Hours</h3>
+              <p class="panel-sub">Compares daily cash averages, working hours, and hours outside across gate departure windows.</p>
+            </div>
+          </div>
+          <div id="chart-time-exit-cash" class="chart-container"></div>
+          <div class="time-band-grid" style="margin-top:12px">
+            ${data.exitBands.map(b => `
+              <div class="time-band-card" style="border-top-color:${b.color}">
+                <div class="tb-head">
+                  <span>${escHtml(b.label)}</span>
+                  <span class="pill pill-neutral">${b.count}r</span>
+                </div>
+                <div class="tb-cash" style="color:${b.color}">${fmtNPR(b.avgCashPerDay, 0)}<small style="font-size:11px;font-weight:600;color:#64748b">/d</small></div>
+                <div class="tb-meta">
+                  Out: <strong>${b.avgOutsidePerDay.toFixed(1)}h/d</strong> · Work: <strong>${b.avgWorkingPerDay.toFixed(1)}h/d</strong><br/>
+                  Gap: <strong style="color:${b.avgDiffPerDay > 2 ? "#dc2626" : "#059669"}">${b.avgDiffPerDay >= 0 ? "+" : ""}${b.avgDiffPerDay.toFixed(1)}h/d</strong> · Flagged: <strong>${b.flaggedCount}</strong>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        </section>
+
+        <section class="card panel chart-card chart-wide">
+          <div class="panel-header">
+            <div>
+              <h3>Hours Outside vs. Cash Collection (&gt; +2h Gap Flagged)</h3>
+              <p class="panel-sub">Hover any dot for gate hours vs. working hours; click dot to open rider scorecard.</p>
+            </div>
+          </div>
+          <div id="chart-time-outside-cash" class="chart-container"></div>
+          <div class="time-band-grid" style="margin-top:12px">
+            ${data.outsideBands.filter(b => b.count > 0).map(b => `
+              <div class="time-band-card" style="border-top-color:${b.color}">
+                <div class="tb-head">
+                  <span>${escHtml(b.label)}</span>
+                  <span class="pill pill-neutral">${b.count}r</span>
+                </div>
+                <div class="tb-cash" style="color:${b.color}">${fmtNPR(b.avgCashPerDay, 0)}<small style="font-size:11px;font-weight:600;color:#64748b">/d</small></div>
+                <div class="tb-meta">
+                  Work: <strong>${b.avgWorkingPerDay.toFixed(1)}h/d</strong> · Gap: <strong style="color:${b.avgDiffPerDay > 2 ? "#dc2626" : "#059669"}">${b.avgDiffPerDay >= 0 ? "+" : ""}${b.avgDiffPerDay.toFixed(1)}h/d</strong><br/>
+                  Flagged (&gt; +2h): <strong>${b.flaggedCount} / ${b.count}</strong>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        </section>
+      </div>
+
+      <section class="card panel">
+        <div class="panel-header">
+          <div>
+            <h3>Rider Gate Hours, Working Hours Diff &amp; Cash Audit (${tablePool.length} riders)</h3>
+            <p class="panel-sub">Flags any rider where <strong>Hrs Outside &gt; Working Hours + 2.0 hrs</strong> · Click column to sort · Click row for 1-on-1 Scorecard.</p>
+          </div>
+          <div class="chip-tabs no-print">
+            <button class="chip ${state.timePrefs.filter === "all" ? "active" : ""}" data-time-filter="all" type="button">All (${data.gateRiders.length})</button>
+            <button class="chip ${state.timePrefs.filter === "flagged" ? "active" : ""}" data-time-filter="flagged" type="button">Flagged &gt; +2h (${data.flaggedRiders.length})</button>
+            <button class="chip ${state.timePrefs.filter === "zeroOnline" ? "active" : ""}" data-time-filter="zeroOnline" type="button">0h Working Out (${data.zeroWorkFlagged.length})</button>
+            <button class="chip ${state.timePrefs.filter === "clean" ? "active" : ""}" data-time-filter="clean" type="button">Clean &le; +2h (${data.gateRiders.length - data.flaggedRiders.length})</button>
+            <button class="chip ${state.timePrefs.filter === "early" ? "active" : ""}" data-time-filter="early" type="button">Exit &lt; 8 AM</button>
+            <button class="chip ${state.timePrefs.filter === "late" ? "active" : ""}" data-time-filter="late" type="button">Exit &ge; 10 AM</button>
+          </div>
+        </div>
+        ${data.hasVehicleTypes ? `
+          <div class="chip-tabs no-print" style="margin-bottom:10px">
+            <span class="quick-label">Vehicle Type:</span>
+            <button class="chip ${state.timePrefs.vehicleFilter === "all" ? "active" : ""}" data-time-vfilter="all" type="button">All Vehicles</button>
+            <button class="chip ${state.timePrefs.vehicleFilter === "bike" ? "active" : ""}" data-time-vfilter="bike" type="button">Bike</button>
+            <button class="chip ${state.timePrefs.vehicleFilter === "scooter" ? "active" : ""}" data-time-vfilter="scooter" type="button">Scooter</button>
+          </div>
+        ` : ""}
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                ${timeCols.map(c => `
+                  <th class="${c.num ? "num" : ""} ${sk === c.key ? (state.timePrefs.sortDir === "asc" ? "sorted-asc" : "sorted-desc") : ""}" data-time-sort="${c.key}">
+                    ${escHtml(c.label)}
+                  </th>
+                `).join("")}
+                <th>Flag</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${tablePool.length ? tablePool.map((row, idx) => {
+                const avgCashGate = getAvgCashPerGate(row);
+                const diffCls = row.isOutsideFlagged ? "pill-bad" : (row.outsideDiff > 0 ? "pill-warn" : "pill-ok");
+                const flagBadge = row.isOutsideFlagged
+                  ? (row.onlineHours === 0 ? `<span class="pill pill-bad">0h Work &gt;2h Out</span>` : `<span class="pill pill-bad">Flagged (&gt; +2h)</span>`)
+                  : `<span class="pill pill-ok">Clean</span>`;
+                return `
+                  <tr class="clickable-row" data-time-open-rider="${escHtml(row.id)}">
+                    <td style="color:#64748b">${idx + 1}</td>
+                    <td><strong>${escHtml(row.rider)}</strong> ${workStatusBadgeHtml(row)}</td>
+                    <td>${row.vehicleType ? `<span class="pill pill-neutral" style="text-transform:capitalize;padding:1px 6px;font-size:10px">${escHtml(row.vehicleType)}</span> ` : ""}<code>${escHtml(getBikeSuffix4(row.bike) || "—")}</code></td>
+                    <td>${escHtml(row.exitTime || "—")}</td>
+                    <td>${escHtml(row.entryTime || "—")}</td>
+                    <td class="num">${row.activeDays}d / ${row.gateDays}d</td>
+                    <td class="num">${row.hrsOutside !== null ? fmtNum(row.hrsOutside, 1) + "h" : "—"}</td>
+                    <td class="num">${fmtNum(row.onlineHours, 1)}h</td>
+                    <td class="num">${row.outsideDiff !== null ? `<span class="pill ${diffCls}">${row.outsideDiff >= 0 ? "+" : ""}${fmtNum(row.outsideDiff, 1)}h</span>` : "—"}</td>
+                    <td class="num">${row.avgOutsideDiffPerDay !== null ? `${row.avgOutsideDiffPerDay >= 0 ? "+" : ""}${fmtNum(row.avgOutsideDiffPerDay, 1)}h` : "—"}</td>
+                    <td class="num"><strong>${fmtNPR(row.cash, 0)}</strong></td>
+                    <td class="num">${avgCashGate !== null ? fmtNPR(avgCashGate, 0) : "—"}</td>
+                    <td class="num">${row.cashPerHour > 0 ? fmtNPR(row.cashPerHour, 0) : "—"}</td>
+                    <td class="num">${row.outsideCashPerHour !== null ? fmtNPR(row.outsideCashPerHour, 0) : "—"}</td>
+                    <td>${flagBadge}</td>
+                  </tr>
+                `;
+              }).join("") : `<tr><td colspan="15" style="text-align:center;padding:20px;color:#64748b">No riders match this filter.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    `;
+
+    const exitWrap = document.getElementById("chart-time-exit-cash");
+    if (exitWrap) {
+      const svg = buildExitTimeChartSVG(data);
+      if (typeof svg === "string") exitWrap.innerHTML = svg;
+      else exitWrap.appendChild(svg);
+    }
+    const outWrap = document.getElementById("chart-time-outside-cash");
+    if (outWrap) {
+      const svg = buildOutsideVsCashScatterSVG(data);
+      if (typeof svg === "string") outWrap.innerHTML = svg;
+      else outWrap.appendChild(svg);
+    }
+
+    bodyEl.querySelectorAll("[data-time-filter]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        state.timePrefs.filter = btn.dataset.timeFilter;
+        renderTimeTab(state.filteredRiders);
+      });
+    });
+    bodyEl.querySelectorAll("[data-time-vfilter]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        state.timePrefs.vehicleFilter = btn.dataset.timeVfilter;
+        renderTimeTab(state.filteredRiders);
+      });
+    });
+    bodyEl.querySelectorAll("[data-time-sort]").forEach(th => {
+      th.addEventListener("click", () => {
+        const k = th.dataset.timeSort;
+        if (state.timePrefs.sortKey === k) state.timePrefs.sortDir = state.timePrefs.sortDir === "asc" ? "desc" : "asc";
+        else { state.timePrefs.sortKey = k; state.timePrefs.sortDir = (k === "rider" || k === "vehicleType") ? "asc" : "desc"; }
+        renderTimeTab(state.filteredRiders);
+      });
+    });
+    bodyEl.querySelectorAll("[data-time-open-rider]").forEach(tr => {
+      tr.addEventListener("click", () => openRiderProfile(tr.dataset.timeOpenRider));
+    });
+  }
+
+  // =========================================================================
   // 12. TOP-LEVEL ORCHESTRATION & EVENT BINDING
   // =========================================================================
   function renderAll() {
@@ -4890,9 +8260,13 @@
     document.getElementById("print-meta").textContent = `Source: ${state.fileName} · Showing ${riders.length} of ${state.allRiders.length} riders`;
 
     renderCustomDateUI();
-    renderOverview(riders, summary);
+    const ovScope = getOverviewScope();
+    renderOverview(ovScope.riders, ovScope.summary, ovScope.resignedRemoved);
     renderComplianceTab(riders, summary);
     renderExplorerTable(riders);
+    renderCostTab(riders);
+    renderTimeTab(riders);
+    populateRiderSelector(false);
     renderRiderScorecard();
   }
 
@@ -5009,17 +8383,53 @@
       const kmPerRide = rides > 0 ? kilometers / rides : 0;
       const tierObj = getCashTier(avgDailyCash);
 
+      const vehicleType = latestNonEmpty(parts.map(p => p.vehicleType)) || "";
+      const hasTimeTelemetry = parts.some(p => p.hasTimeTelemetry);
+      const timeOutsideVals = parts.map(p => p.hrsOutside).filter(v => v !== null && v !== undefined);
+      const hrsOutside = timeOutsideVals.length ? Math.round(sum(timeOutsideVals) * 100) / 100 : null;
+      const gateDays = parts.reduce((acc, p) => {
+        if ((p.gateDays || 0) > 0) return acc + p.gateDays;
+        return acc + (((p.hrsOutside !== null && p.hrsOutside > 0) || p.exitMinutes !== null || p.entryMinutes !== null) ? (p.windowDays > 1 ? p.activeDays : 1) : 0);
+      }, 0);
+      const exitMinsList = parts.map(p => p.exitMinutes).filter(v => v !== null && v !== undefined);
+      const entryMinsList = parts.map(p => p.entryMinutes).filter(v => v !== null && v !== undefined);
+      const exitMinutes = exitMinsList.length ? Math.round(mean(exitMinsList)) : null;
+      const entryMinutes = entryMinsList.length ? computeAverageEntryMinutes(exitMinsList, entryMinsList) : null;
+      const exitTime = exitMinutes !== null ? formatMinutesToTime12h(exitMinutes) : "";
+      const entryTime = entryMinutes !== null ? formatMinutesToTime12h(entryMinutes) : "";
+      const outsideDiff = hrsOutside !== null ? Math.round((hrsOutside - onlineHours) * 100) / 100 : null;
+      const flaggedOutsideDays = parts.filter(p => p.isOutsideFlagged).length;
+      const outsideDenom = gateDays > 0 ? gateDays : (activeDays > 0 ? activeDays : 0);
+      const avgHrsOutsidePerDay = hrsOutside !== null && outsideDenom > 0 ? hrsOutside / outsideDenom : null;
+      const avgOutsideDiffPerDay = outsideDiff !== null && outsideDenom > 0 ? outsideDiff / outsideDenom : null;
+      const isOutsideFlagged = flaggedOutsideDays > 0 || (outsideDenom > 0 ? (avgOutsideDiffPerDay !== null && avgOutsideDiffPerDay > 2) : (outsideDiff !== null && outsideDiff > 2));
+      const outsideCashPerHour = hrsOutside !== null && hrsOutside > 0 ? cash / hrsOutside : null;
+
       return {
         ...latestPart,
         id: `comb_${idx}_${latestPart.rider}`,
         phone,
         phoneKey,
         bike,
+        vehicleType,
         bikeDisplay,
         bikeGroup: bike ? "listed" : "unlisted",
         isUnlisted: !bike,
         isActive: activeDays > 0,
         searchBlob: normalizeSearch(`${latestPart.rider} ${phone} ${bikesUsed.join(" ")} ${needsAttention} ${tierObj.short}`),
+        exitTime,
+        entryTime,
+        exitMinutes,
+        entryMinutes,
+        hrsOutside,
+        outsideDiff,
+        flaggedOutsideDays,
+        gateDays,
+        avgHrsOutsidePerDay,
+        avgOutsideDiffPerDay,
+        isOutsideFlagged,
+        outsideCashPerHour,
+        hasTimeTelemetry,
         activeDays,
         windowDays,
         rides,
@@ -5667,7 +9077,8 @@
       btn.addEventListener("click", () => {
         state.avgMode = btn.dataset.avgMode;
         document.querySelectorAll("[data-avg-mode]").forEach(b => b.classList.toggle("active", b === btn));
-        renderOverview(state.filteredRiders, computeFleetSummary(state.filteredRiders));
+        const ov = getOverviewScope();
+        renderOverview(ov.riders, ov.summary, ov.resignedRemoved);
       });
     });
 
@@ -5676,7 +9087,7 @@
       chip.addEventListener("click", () => {
         state.kpiCategory = chip.dataset.kpiCat;
         document.querySelectorAll("#kpi-category-tabs .chip").forEach(c => c.classList.toggle("active", c === chip));
-        renderAllMetricsMatrix(computeFleetSummary(state.filteredRiders));
+        renderAllMetricsMatrix(getOverviewScope().summary);
       });
     });
 
@@ -5685,19 +9096,44 @@
       chip.addEventListener("click", () => {
         state.insightCategory = chip.dataset.insightCat;
         document.querySelectorAll("#insight-filter-tabs .chip").forEach(c => c.classList.toggle("active", c === chip));
-        renderInsightsFeed(state.filteredRiders, computeFleetSummary(state.filteredRiders));
+        const ov = getOverviewScope();
+        renderInsightsFeed(ov.riders, ov.summary);
       });
     });
 
     // Leaderboard controls
     document.getElementById("leaderboard-metric").addEventListener("change", e => {
       state.leaderboardMetric = e.target.value;
-      renderLeaderboardChart(state.filteredRiders, computeFleetSummary(state.filteredRiders));
+      const ov = getOverviewScope();
+      renderLeaderboardChart(ov.riders, ov.summary);
     });
     document.getElementById("leaderboard-limit").addEventListener("change", e => {
       state.leaderboardLimit = e.target.value;
-      renderLeaderboardChart(state.filteredRiders, computeFleetSummary(state.filteredRiders));
+      const ov = getOverviewScope();
+      renderLeaderboardChart(ov.riders, ov.summary);
     });
+
+    // Rider N-day average controls ("Take average of")
+    document.querySelectorAll("[data-rider-avg-preset]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const val = btn.dataset.riderAvgPreset;
+        applyRiderAvgDays(val === "all" ? null : Number(val));
+      });
+    });
+    const avgInput = document.getElementById("rider-avg-days-input");
+    const applyAvgBtn = document.getElementById("btn-apply-rider-avg");
+    if (applyAvgBtn && avgInput) {
+      applyAvgBtn.addEventListener("click", () => {
+        const raw = avgInput.value.trim();
+        applyRiderAvgDays(raw === "" ? null : Number(raw));
+      });
+      avgInput.addEventListener("keydown", e => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          applyAvgBtn.click();
+        }
+      });
+    }
 
     // Rider sort, exclude-zero toggle, resigned toggle, selector & Prev/Next
     const exclZeroChk = document.getElementById("rider-exclude-zero-cash");
@@ -5742,13 +9178,13 @@
     const activeWaBtn = document.getElementById("btn-wa-active-rider");
     if (activeWaBtn) {
       activeWaBtn.addEventListener("click", e => {
-        const cur = state.allRiders.find(x => x.id === state.selectedRiderId);
+        const cur = findRiderInList(getRiderScorecardScope().riders, state.selectedRiderId);
         if (!cur || !formatWhatsAppDigits(getEffectiveWhatsAppPhone(cur))) {
           e.preventDefault();
           return;
         }
         markWaSent(cur);
-        setTimeout(() => renderWhatsAppOutreach(), 60);
+        setTimeout(() => refreshAfterWaSentChange(cur.id), 60);
       });
     }
     const waExclChk = document.getElementById("wa-exclude-inactive");
@@ -5785,9 +9221,8 @@
     const waClearSentBtn = document.getElementById("btn-clear-wa-sent");
     if (waClearSentBtn) {
       waClearSentBtn.addEventListener("click", () => {
-        state.waOutreach.sentLog = {};
-        saveWaSentLog();
-        renderWhatsAppOutreach();
+        clearTodayWaSent();
+        refreshAfterWaSentChange();
       });
     }
 
@@ -5840,6 +9275,55 @@
     });
     document.getElementById("btn-export-csv").addEventListener("click", exportFilteredCSV);
 
+    // Cost & Revenue tab controls
+    const fuelInput = document.getElementById("fuel-file-input");
+    if (fuelInput) {
+      fuelInput.addEventListener("change", async e => {
+        const files = Array.from(e.target.files || []);
+        e.target.value = "";
+        if (!files.length) return;
+        try {
+          await handleFuelFileObjects(files);
+        } catch (err) {
+          alert(`Could not parse fuel file: ${err.message}`);
+        }
+      });
+    }
+    document.getElementById("cost-include-cash")?.addEventListener("change", e => {
+      state.costPrefs.includeCash = e.target.checked;
+      saveFuelPrefs();
+      renderCostTab(state.filteredRiders);
+      renderRiderScorecard();
+    });
+    document.getElementById("cost-include-bonus")?.addEventListener("change", e => {
+      state.costPrefs.includeBonus = e.target.checked;
+      saveFuelPrefs();
+      renderCostTab(state.filteredRiders);
+      renderRiderScorecard();
+    });
+    document.querySelectorAll("[data-cost-scope]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        state.costPrefs.dateScope = btn.dataset.costScope;
+        saveFuelPrefs();
+        renderCostTab(state.filteredRiders);
+        renderRiderScorecard();
+      });
+    });
+    document.getElementById("btn-export-cost-csv")?.addEventListener("click", () => {
+      if (state._lastCostAnalysisData) exportCostRevenueCSV(state._lastCostAnalysisData);
+    });
+    document.getElementById("btn-clear-fuel-log")?.addEventListener("click", async () => {
+      state.fuelLogs = { files: [], entries: [], updatedAt: "" };
+      try { localStorage.removeItem(FUEL_LOGS_STORAGE_KEY); } catch {}
+      if (state.hasFuelApi && window.location.protocol.startsWith("http")) {
+        fetch("/api/fuel-log", { method: "DELETE" }).catch(() => {});
+      }
+      renderAll();
+    });
+    document.getElementById("btn-export-time-csv")?.addEventListener("click", () => {
+      if (state._lastTimeGateRows?.length) exportTimeGateCSV(state._lastTimeGateRows);
+    });
+
     // Print buttons
     document.getElementById("btn-print").addEventListener("click", () => window.print());
     document.getElementById("btn-print-rider").addEventListener("click", () => {
@@ -5860,7 +9344,8 @@
       if (!entry) return [];
       if (entry.isFile) {
         const f = await new Promise(res => entry.file(res, () => res(null)));
-        return f && f.name.toLowerCase().endsWith(".csv") ? [f] : [];
+        const fn = f ? f.name.toLowerCase() : "";
+        return (fn.endsWith(".csv") || fn.endsWith(".xlsx") || fn.endsWith(".xlsm")) ? [f] : [];
       }
       if (entry.isDirectory) {
         const reader = entry.createReader();
@@ -5878,7 +9363,31 @@
     };
 
     const handleFiles = async fileList => {
-      const files = Array.from(fileList || []).filter(f => f && (f.name.toLowerCase().endsWith(".csv") || f.type.includes("csv")));
+      const allIncoming = Array.from(fileList || []).filter(Boolean);
+      const fuelFiles = [];
+      const csvScorecardFiles = [];
+      for (const f of allIncoming) {
+        const fn = f.name.toLowerCase();
+        if (fn.endsWith(".xlsx") || fn.endsWith(".xlsm")) {
+          fuelFiles.push(f);
+        } else if (fn.endsWith(".csv") || f.type.includes("csv")) {
+          const headText = await f.slice(0, 1200).text();
+          const lowHead = headText.toLowerCase();
+          if ((lowHead.includes("driver name") || lowHead.includes("petrol (l)")) && !lowHead.includes("cash collection")) {
+            fuelFiles.push(f);
+          } else {
+            csvScorecardFiles.push(f);
+          }
+        }
+      }
+      if (fuelFiles.length) {
+        try {
+          await handleFuelFileObjects(fuelFiles);
+        } catch (err) {
+          alert(`Could not parse fuel file: ${err.message}`);
+        }
+      }
+      const files = csvScorecardFiles;
       if (!files.length) return;
       let lastSnap = null;
       let uploadedDailyCount = 0;
@@ -5997,9 +9506,10 @@
     loadSavedStatuses();
     loadSavedWaPhones();
     loadWaSentLog();
+    loadFuelDataFromStorage();
     bindEvents();
     loadDefaultSnapshots();
-    await Promise.all([syncStatusesWithServer(), syncWaPhonesWithServer(), loadArchiveFromServer()]);
+    await Promise.all([syncStatusesWithServer(), syncWaPhonesWithServer(), syncWaSentWithServer(), syncFuelWithServer(), loadArchiveFromServer()]);
     const dailySnaps = getDailySnapshots();
     if (dailySnaps.length >= 2) {
       selectPrimarySnapshot(DAILY_ARCHIVE_ID, false);
