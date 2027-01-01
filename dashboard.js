@@ -26,6 +26,7 @@
   const FUEL_MAPPINGS_STORAGE_KEY = "fleetpulse_fuel_mappings_v1";
   const FUEL_PREFS_STORAGE_KEY = "fleetpulse_fuel_prefs_v1";
   const GATE_NOTES_STORAGE_KEY = "fleetpulse_gate_notes_v1";
+  const TIME_COLS_STORAGE_KEY = "fleetpulse_time_audit_cols_v1";
   const DAILY_ARCHIVE_ID = "__DAILY_ARCHIVE_ALL__";
   const IDB_NAME = "FleetPulseArchiveDB";
   const IDB_STORE = "daily_csvs";
@@ -110,7 +111,10 @@
       dateFrom: "",
       dateTo: "",
       editingNoteKey: null,
-      editingNoteDate: ""
+      editingNoteDate: "",
+      colConfigOpen: false,
+      visibleColIds: null,
+      colOrderIds: null
     },
     waOutreach: {
       section: "below1800",
@@ -7956,6 +7960,133 @@
     setRiderGateNote(riderObj, dateIso, "");
   }
 
+  const TIME_AUDIT_COLUMN_DEFS = [
+    {
+      id: "rider", sortKey: "rider", label: "Rider", num: false, locked: true, compact: true,
+      renderCell: row => `<strong>${escHtml(row.rider)}</strong> ${workStatusBadgeHtml(row)}`
+    },
+    {
+      id: "vehicleType", sortKey: "vehicleType", label: "Type / Bike", num: false, compact: false,
+      renderCell: row => `${row.vehicleType ? `<span class="pill pill-neutral" style="text-transform:capitalize;padding:1px 6px;font-size:10px">${escHtml(row.vehicleType)}</span> ` : ""}<code>${escHtml(getBikeSuffix4(row.bike) || "—")}</code>`
+    },
+    {
+      id: "exitMinutes", sortKey: "exitMinutes", label: "Exit", num: false, compact: true,
+      renderCell: row => escHtml(row.exitTime || "—")
+    },
+    {
+      id: "entryMinutes", sortKey: "entryMinutes", label: "Entry", num: false, compact: true,
+      renderCell: row => escHtml(row.entryTime || "—")
+    },
+    {
+      id: "gateDays", sortKey: "gateDays", label: "Act / Gate d", num: true, compact: false,
+      renderCell: row => `${row.activeDays}d / ${row.gateDays}d`
+    },
+    {
+      id: "hrsOutside", sortKey: "hrsOutside", label: "Hrs Outside", num: true, compact: true,
+      renderCell: row => (row.hrsOutside !== null ? fmtNum(row.hrsOutside, 1) + "h" : "—")
+    },
+    {
+      id: "onlineHours", sortKey: "onlineHours", label: "Working Hrs", num: true, compact: true,
+      renderCell: row => `${fmtNum(row.onlineHours, 1)}h`
+    },
+    {
+      id: "outsideDiff", sortKey: "outsideDiff", label: "Diff (Out − Work)", num: true, compact: true,
+      renderCell: row => {
+        if (row.outsideDiff === null) return "—";
+        const diffCls = row.isOutsideFlagged ? "pill-bad" : (row.outsideDiff > 0 ? "pill-warn" : "pill-ok");
+        return `<span class="pill ${diffCls}">${row.outsideDiff >= 0 ? "+" : ""}${fmtNum(row.outsideDiff, 1)}h</span>`;
+      }
+    },
+    {
+      id: "avgOutsideDiffPerDay", sortKey: "avgOutsideDiffPerDay", label: "Diff / Day", num: true, compact: false,
+      renderCell: row => (row.avgOutsideDiffPerDay !== null ? `${row.avgOutsideDiffPerDay >= 0 ? "+" : ""}${fmtNum(row.avgOutsideDiffPerDay, 1)}h` : "—")
+    },
+    {
+      id: "cash", sortKey: "cash", label: "Cash", num: true, compact: false,
+      renderCell: row => `<strong>${fmtNPR(row.cash, 0)}</strong>`
+    },
+    {
+      id: "avgCashGate", sortKey: "avgCashGate", label: "Avg Cash / d", num: true, compact: true,
+      renderCell: (row, ctx) => (ctx.avgCashGate !== null ? fmtNPR(ctx.avgCashGate, 0) : "—")
+    },
+    {
+      id: "cashPerHour", sortKey: "cashPerHour", label: "NPR / Work Hr", num: true, compact: false,
+      renderCell: row => (row.cashPerHour > 0 ? fmtNPR(row.cashPerHour, 0) : "—")
+    },
+    {
+      id: "outsideCashPerHour", sortKey: "outsideCashPerHour", label: "NPR / Out Hr", num: true, compact: false,
+      renderCell: row => (row.outsideCashPerHour !== null ? fmtNPR(row.outsideCashPerHour, 0) : "—")
+    },
+    {
+      id: "flag", sortKey: null, label: "Flag", num: false, compact: true,
+      renderCell: row => (row.isOutsideFlagged
+        ? `<span class="pill pill-bad">Flagged (&gt; +2h)</span>`
+        : `<span class="pill pill-ok">Clean</span>`)
+    },
+    {
+      id: "note", sortKey: null, label: "Gate & Audit Note", num: false, cellClass: "gate-note-cell", compact: true,
+      renderCell: (row, ctx) => ctx.noteCellHtml
+    }
+  ];
+
+  function getDefaultTimeColumnIds() {
+    return TIME_AUDIT_COLUMN_DEFS.map(c => c.id);
+  }
+
+  function loadTimeColumnPrefs() {
+    const validIds = new Set(getDefaultTimeColumnIds());
+    const lockedIds = TIME_AUDIT_COLUMN_DEFS.filter(c => c.locked).map(c => c.id);
+    try {
+      const raw = localStorage.getItem(TIME_COLS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          const orderBase = Array.isArray(parsed.orderIds)
+            ? parsed.orderIds.filter(id => validIds.has(id))
+            : [];
+          const orderSet = new Set(orderBase);
+          getDefaultTimeColumnIds().forEach(id => {
+            if (!orderSet.has(id)) orderBase.push(id);
+          });
+          const ordered = [
+            ...lockedIds,
+            ...orderBase.filter(id => !lockedIds.includes(id))
+          ];
+          const visRaw = Array.isArray(parsed.visibleColIds)
+            ? parsed.visibleColIds.filter(id => validIds.has(id))
+            : getDefaultTimeColumnIds();
+          const visSet = new Set([...lockedIds, ...visRaw]);
+          state.timePrefs.colOrderIds = ordered;
+          state.timePrefs.visibleColIds = Array.from(visSet);
+          return;
+        }
+      }
+    } catch {
+      // Ignore storage error
+    }
+    state.timePrefs.colOrderIds = getDefaultTimeColumnIds();
+    state.timePrefs.visibleColIds = getDefaultTimeColumnIds();
+  }
+
+  function saveTimeColumnPrefs() {
+    try {
+      localStorage.setItem(TIME_COLS_STORAGE_KEY, JSON.stringify({
+        orderIds: state.timePrefs.colOrderIds,
+        visibleColIds: state.timePrefs.visibleColIds
+      }));
+    } catch {
+      // Ignore storage error
+    }
+  }
+
+  function getOrderedTimeAuditColumns() {
+    if (!Array.isArray(state.timePrefs.colOrderIds) || !Array.isArray(state.timePrefs.visibleColIds)) {
+      loadTimeColumnPrefs();
+    }
+    const defById = new Map(TIME_AUDIT_COLUMN_DEFS.map(c => [c.id, c]));
+    return state.timePrefs.colOrderIds.map(id => defById.get(id)).filter(Boolean);
+  }
+
   function computeTimeGateAnalysis(riders) {
     const telemetryPool = (riders || []).filter(r => r.hasTimeTelemetry);
     if (!telemetryPool.length) return null;
@@ -8626,21 +8757,13 @@
       </div>
     `;
 
-    const timeCols = [
-      { key: "rider", label: "Rider", num: false },
-      { key: "vehicleType", label: "Type / Bike", num: false },
-      { key: "exitMinutes", label: "Exit", num: false },
-      { key: "entryMinutes", label: "Entry", num: false },
-      { key: "gateDays", label: "Act / Gate d", num: true },
-      { key: "hrsOutside", label: "Hrs Outside", num: true },
-      { key: "onlineHours", label: "Working Hrs", num: true },
-      { key: "outsideDiff", label: "Diff (Out − Work)", num: true },
-      { key: "avgOutsideDiffPerDay", label: "Diff / Day", num: true },
-      { key: "cash", label: "Cash", num: true },
-      { key: "avgCashGate", label: "Avg Cash / d", num: true },
-      { key: "cashPerHour", label: "NPR / Work Hr", num: true },
-      { key: "outsideCashPerHour", label: "NPR / Out Hr", num: true }
-    ];
+    const orderedTimeCols = getOrderedTimeAuditColumns();
+    const visibleColSet = new Set(state.timePrefs.visibleColIds || getDefaultTimeColumnIds());
+    const activeTimeCols = orderedTimeCols.filter(c => c.locked || visibleColSet.has(c.id));
+    const configurableCols = orderedTimeCols.filter(c => !c.locked);
+    const visibleConfigCount = configurableCols.filter(c => visibleColSet.has(c.id)).length;
+    const isCustomCols = visibleConfigCount < configurableCols.length
+      || JSON.stringify(state.timePrefs.colOrderIds) !== JSON.stringify(getDefaultTimeColumnIds());
 
     bodyEl.innerHTML = `
       ${briefHtml}
@@ -8704,15 +8827,52 @@
             <h3>Rider Gate Hours, Working Hours Diff &amp; Cash Audit (${tablePool.length} riders)</h3>
             <p class="panel-sub">Flags any rider where <strong>Hrs Outside &gt; Working Hours + 2.0 hrs</strong> · Click column to sort · Click row for 1-on-1 Scorecard.</p>
           </div>
-          <div class="chip-tabs no-print">
-            <button class="chip ${state.timePrefs.filter === "all" ? "active" : ""}" data-time-filter="all" type="button">All (${data.gateRiders.length})</button>
-            <button class="chip ${state.timePrefs.filter === "flagged" ? "active" : ""}" data-time-filter="flagged" type="button">Flagged &gt; +2h (${data.flaggedRiders.length})</button>
-            <button class="chip ${state.timePrefs.filter === "clean" ? "active" : ""}" data-time-filter="clean" type="button">Clean &le; +2h (${data.gateRiders.length - data.flaggedRiders.length})</button>
-            <button class="chip ${state.timePrefs.filter === "early" ? "active" : ""}" data-time-filter="early" type="button">Exit &lt; 8 AM</button>
-            <button class="chip ${state.timePrefs.filter === "late" ? "active" : ""}" data-time-filter="late" type="button">Exit &ge; 10 AM</button>
-            <button class="chip ${state.timePrefs.filter === "noted" ? "active" : ""}" data-time-filter="noted" type="button">With Note (${notedRidersCount})</button>
+          <div class="time-audit-controls no-print">
+            <div class="chip-tabs">
+              <button class="chip ${state.timePrefs.filter === "all" ? "active" : ""}" data-time-filter="all" type="button">All (${data.gateRiders.length})</button>
+              <button class="chip ${state.timePrefs.filter === "flagged" ? "active" : ""}" data-time-filter="flagged" type="button">Flagged &gt; +2h (${data.flaggedRiders.length})</button>
+              <button class="chip ${state.timePrefs.filter === "clean" ? "active" : ""}" data-time-filter="clean" type="button">Clean &le; +2h (${data.gateRiders.length - data.flaggedRiders.length})</button>
+              <button class="chip ${state.timePrefs.filter === "early" ? "active" : ""}" data-time-filter="early" type="button">Exit &lt; 8 AM</button>
+              <button class="chip ${state.timePrefs.filter === "late" ? "active" : ""}" data-time-filter="late" type="button">Exit &ge; 10 AM</button>
+              <button class="chip ${state.timePrefs.filter === "noted" ? "active" : ""}" data-time-filter="noted" type="button">With Note (${notedRidersCount})</button>
+            </div>
+            <button id="btn-time-config-cols" class="btn ${state.timePrefs.colConfigOpen ? "btn-primary" : "btn-secondary"} btn-xs" type="button" title="Show, hide, or reorder columns in this audit table">Configure Columns (${visibleConfigCount}/${configurableCols.length})</button>
           </div>
         </div>
+        ${state.timePrefs.colConfigOpen ? `
+          <div id="time-col-config-panel" class="time-col-config-panel no-print">
+            <div class="time-col-config-head">
+              <span class="time-col-config-title">Visible Columns &amp; Order (${activeTimeCols.length} of ${orderedTimeCols.length} shown${isCustomCols ? " · Custom" : ""})</span>
+              <div class="time-col-config-actions">
+                <button class="btn btn-secondary btn-xs" data-time-col-preset="all" type="button">Show All (${orderedTimeCols.length})</button>
+                <button class="btn btn-secondary btn-xs" data-time-col-preset="compact" type="button">Compact Audit</button>
+                <button class="btn btn-ghost btn-xs" data-time-col-preset="reset" type="button">Reset Default</button>
+                <button class="btn btn-primary btn-xs" data-time-col-close type="button">Done</button>
+              </div>
+            </div>
+            <div class="time-col-config-grid">
+              ${orderedTimeCols.map(c => {
+                const isChecked = c.locked || visibleColSet.has(c.id);
+                const cIdx = configurableCols.findIndex(x => x.id === c.id);
+                const moveHtml = c.locked
+                  ? `<span class="pill pill-muted" style="font-size:10px;padding:1px 6px">Locked</span>`
+                  : `<span class="time-col-move-group">
+                      <button type="button" class="time-col-move-btn" data-time-col-move="${escHtml(c.id)}" data-move-dir="-1" title="Move left" ${cIdx <= 0 ? "disabled" : ""}>&#9664;</button>
+                      <button type="button" class="time-col-move-btn" data-time-col-move="${escHtml(c.id)}" data-move-dir="1" title="Move right" ${cIdx >= configurableCols.length - 1 ? "disabled" : ""}>&#9654;</button>
+                    </span>`;
+                return `
+                  <div class="time-col-option ${isChecked ? "" : "is-hidden-col"}">
+                    <label class="time-col-check">
+                      <input type="checkbox" data-time-col-toggle="${escHtml(c.id)}" ${isChecked ? "checked" : ""} ${c.locked ? "disabled" : ""} />
+                      <span>${escHtml(c.label)}</span>
+                    </label>
+                    ${moveHtml}
+                  </div>
+                `;
+              }).join("")}
+            </div>
+          </div>
+        ` : ""}
         ${data.hasVehicleTypes ? `
           <div class="chip-tabs no-print" style="margin-bottom:10px">
             <span class="quick-label">Vehicle Type:</span>
@@ -8726,22 +8886,16 @@
             <thead>
               <tr>
                 <th>#</th>
-                ${timeCols.map(c => `
-                  <th class="${c.num ? "num" : ""} ${sk === c.key ? (state.timePrefs.sortDir === "asc" ? "sorted-asc" : "sorted-desc") : ""}" data-time-sort="${c.key}">
+                ${activeTimeCols.map(c => c.sortKey ? `
+                  <th class="${c.num ? "num" : ""} ${sk === c.sortKey ? (state.timePrefs.sortDir === "asc" ? "sorted-asc" : "sorted-desc") : ""}" data-time-sort="${c.sortKey}">
                     ${escHtml(c.label)}
                   </th>
-                `).join("")}
-                <th>Flag</th>
-                <th>Gate &amp; Audit Note</th>
+                ` : `<th class="${c.num ? "num" : ""}">${escHtml(c.label)}</th>`).join("")}
               </tr>
             </thead>
             <tbody>
               ${tablePool.length ? tablePool.map((row, idx) => {
                 const avgCashGate = getAvgCashPerGate(row);
-                const diffCls = row.isOutsideFlagged ? "pill-bad" : (row.outsideDiff > 0 ? "pill-warn" : "pill-ok");
-                const flagBadge = row.isOutsideFlagged
-                  ? `<span class="pill pill-bad">Flagged (&gt; +2h)</span>`
-                  : `<span class="pill pill-ok">Clean</span>`;
                 const rowKey = getRiderGateNoteKey(row);
                 const auditNotes = getRiderGateAuditNotes(row, scopeFrom, scopeTo);
                 const isEditingNote = state.timePrefs.editingNoteKey === rowKey;
@@ -8781,27 +8935,17 @@
                     </div>
                   `;
                 }
+                const cellCtx = { avgCashGate, noteCellHtml };
                 return `
                   <tr class="clickable-row" data-time-open-rider="${escHtml(row.id)}">
                     <td style="color:#64748b">${idx + 1}</td>
-                    <td><strong>${escHtml(row.rider)}</strong> ${workStatusBadgeHtml(row)}</td>
-                    <td>${row.vehicleType ? `<span class="pill pill-neutral" style="text-transform:capitalize;padding:1px 6px;font-size:10px">${escHtml(row.vehicleType)}</span> ` : ""}<code>${escHtml(getBikeSuffix4(row.bike) || "—")}</code></td>
-                    <td>${escHtml(row.exitTime || "—")}</td>
-                    <td>${escHtml(row.entryTime || "—")}</td>
-                    <td class="num">${row.activeDays}d / ${row.gateDays}d</td>
-                    <td class="num">${row.hrsOutside !== null ? fmtNum(row.hrsOutside, 1) + "h" : "—"}</td>
-                    <td class="num">${fmtNum(row.onlineHours, 1)}h</td>
-                    <td class="num">${row.outsideDiff !== null ? `<span class="pill ${diffCls}">${row.outsideDiff >= 0 ? "+" : ""}${fmtNum(row.outsideDiff, 1)}h</span>` : "—"}</td>
-                    <td class="num">${row.avgOutsideDiffPerDay !== null ? `${row.avgOutsideDiffPerDay >= 0 ? "+" : ""}${fmtNum(row.avgOutsideDiffPerDay, 1)}h` : "—"}</td>
-                    <td class="num"><strong>${fmtNPR(row.cash, 0)}</strong></td>
-                    <td class="num">${avgCashGate !== null ? fmtNPR(avgCashGate, 0) : "—"}</td>
-                    <td class="num">${row.cashPerHour > 0 ? fmtNPR(row.cashPerHour, 0) : "—"}</td>
-                    <td class="num">${row.outsideCashPerHour !== null ? fmtNPR(row.outsideCashPerHour, 0) : "—"}</td>
-                    <td>${flagBadge}</td>
-                    <td class="gate-note-cell">${noteCellHtml}</td>
+                    ${activeTimeCols.map(c => {
+                      const cls = [c.num ? "num" : "", c.cellClass || ""].filter(Boolean).join(" ");
+                      return `<td${cls ? ` class="${cls}"` : ""}>${c.renderCell(row, cellCtx)}</td>`;
+                    }).join("")}
                   </tr>
                 `;
-              }).join("") : `<tr><td colspan="16" style="text-align:center;padding:20px;color:#64748b">No riders match this filter.</td></tr>`}
+              }).join("") : `<tr><td colspan="${activeTimeCols.length + 1}" style="text-align:center;padding:20px;color:#64748b">No riders match this filter.</td></tr>`}
             </tbody>
           </table>
         </div>
@@ -8835,6 +8979,62 @@
       btn.addEventListener("click", () => {
         state.timePrefs.filter = btn.dataset.timeFilter;
         renderTimeTab(state.filteredRiders);
+      });
+    });
+    document.getElementById("btn-time-config-cols")?.addEventListener("click", () => {
+      saveScrollPos();
+      state.timePrefs.colConfigOpen = !state.timePrefs.colConfigOpen;
+      renderTimeTab(state.filteredRiders);
+    });
+    bodyEl.querySelector("[data-time-col-close]")?.addEventListener("click", () => {
+      saveScrollPos();
+      state.timePrefs.colConfigOpen = false;
+      renderTimeTab(state.filteredRiders);
+    });
+    bodyEl.querySelectorAll("[data-time-col-preset]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        saveScrollPos();
+        const preset = btn.dataset.timeColPreset;
+        if (preset === "all") {
+          state.timePrefs.visibleColIds = getDefaultTimeColumnIds();
+        } else if (preset === "compact") {
+          state.timePrefs.visibleColIds = TIME_AUDIT_COLUMN_DEFS.filter(c => c.compact).map(c => c.id);
+        } else {
+          state.timePrefs.colOrderIds = getDefaultTimeColumnIds();
+          state.timePrefs.visibleColIds = getDefaultTimeColumnIds();
+        }
+        saveTimeColumnPrefs();
+        renderTimeTab(state.filteredRiders);
+      });
+    });
+    bodyEl.querySelectorAll("[data-time-col-toggle]").forEach(chk => {
+      chk.addEventListener("change", () => {
+        saveScrollPos();
+        const colId = chk.dataset.timeColToggle;
+        const visSet = new Set(state.timePrefs.visibleColIds || getDefaultTimeColumnIds());
+        if (chk.checked) visSet.add(colId);
+        else visSet.delete(colId);
+        TIME_AUDIT_COLUMN_DEFS.filter(c => c.locked).forEach(c => visSet.add(c.id));
+        state.timePrefs.visibleColIds = Array.from(visSet);
+        saveTimeColumnPrefs();
+        renderTimeTab(state.filteredRiders);
+      });
+    });
+    bodyEl.querySelectorAll("[data-time-col-move]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        saveScrollPos();
+        const colId = btn.dataset.timeColMove;
+        const dir = Number(btn.dataset.moveDir);
+        const lockedIds = TIME_AUDIT_COLUMN_DEFS.filter(c => c.locked).map(c => c.id);
+        const unlockedOrder = (state.timePrefs.colOrderIds || getDefaultTimeColumnIds()).filter(id => !lockedIds.includes(id));
+        const pos = unlockedOrder.indexOf(colId);
+        const nextPos = pos + dir;
+        if (pos >= 0 && nextPos >= 0 && nextPos < unlockedOrder.length) {
+          [unlockedOrder[pos], unlockedOrder[nextPos]] = [unlockedOrder[nextPos], unlockedOrder[pos]];
+          state.timePrefs.colOrderIds = [...lockedIds, ...unlockedOrder];
+          saveTimeColumnPrefs();
+          renderTimeTab(state.filteredRiders);
+        }
       });
     });
     bodyEl.querySelectorAll("[data-time-vfilter]").forEach(btn => {
@@ -10327,6 +10527,7 @@
     loadWaSentLog();
     loadFuelDataFromStorage();
     loadGateNotesFromStorage();
+    loadTimeColumnPrefs();
     bindEvents();
     loadDefaultSnapshots();
     await Promise.all([syncStatusesWithServer(), syncWaPhonesWithServer(), syncWaSentWithServer(), syncFuelWithServer(), syncGateNotesWithServer(), loadArchiveFromServer()]);

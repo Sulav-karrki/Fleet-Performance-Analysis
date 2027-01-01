@@ -2043,6 +2043,110 @@ table.data-table tbody tr.clickable-row:hover { background: #eff6ff; }
   align-self: flex-start;
 }
 
+.time-audit-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.time-col-config-panel {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+}
+
+.time-col-config-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.time-col-config-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.time-col-config-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.time-col-config-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 7px;
+}
+
+.time-col-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 5px 8px;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.time-col-option.is-hidden-col {
+  background: #f1f5f9;
+  color: var(--text-muted);
+}
+
+.time-col-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.time-col-check input[type="checkbox"] {
+  accent-color: var(--blue);
+  cursor: pointer;
+}
+
+.time-col-move-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.time-col-move-btn {
+  background: #f1f5f9;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 10px;
+  line-height: 1;
+  padding: 2px 5px;
+}
+
+.time-col-move-btn:hover:not(:disabled) {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+.time-col-move-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
 /* ========== PRINT STYLES ========== */
 @media print {
   body { background: #fff; font-size: 11px; }
