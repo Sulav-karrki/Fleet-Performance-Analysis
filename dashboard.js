@@ -426,6 +426,11 @@
     }
 
     const headers = matrix[0].map(h => h.trim());
+    const hasRiderCol = headers.includes("Rider");
+    const hasRevenueCol = headers.some(h => h.includes("Cash collection") || h.includes("Fares"));
+    if (!hasRiderCol || !hasRevenueCol) {
+      throw new Error("CSV is missing required scorecard columns (Rider, Cash collection / Fares).");
+    }
     const idxMap = Object.fromEntries(headers.map((h, idx) => [h, idx]));
 
     // Parse metadata from comment line
@@ -438,7 +443,7 @@
       period: periodMatch ? `${startDate} to ${endDate}` : "Weekly Export",
       startDate,
       endDate,
-      windowDays: daysMatch ? Number(daysMatch[1]) : 7,
+      windowDays: daysMatch ? Number(daysMatch[1]) : (startDate && endDate ? countDaysInclusive(startDate, endDate) : 7),
       note: commentLine
     };
 
@@ -1171,10 +1176,18 @@
           const data = await resp.json();
           state.serverConnected = true;
           (data.dailyFiles || []).forEach(item => {
-            registerSnapshot(item.csv, item.fileName, null, true, { diskFileName: item.fileName, diskFolder: item.folder || "daily_csvs" });
+            try {
+              registerSnapshot(item.csv, item.fileName, null, true, { diskFileName: item.fileName, diskFolder: item.folder || "daily_csvs" });
+            } catch (err) {
+              console.warn(`Skipped archived daily CSV ${item.fileName}:`, err);
+            }
           });
           (data.rangeFiles || []).forEach(item => {
-            registerSnapshot(item.csv, item.fileName, null, true, { diskFileName: item.fileName, diskFolder: item.folder || "range_csvs" });
+            try {
+              registerSnapshot(item.csv, item.fileName, null, true, { diskFileName: item.fileName, diskFolder: item.folder || "range_csvs" });
+            } catch (err) {
+              console.warn(`Skipped archived range CSV ${item.fileName}:`, err);
+            }
           });
           return true;
         }
@@ -1190,6 +1203,44 @@
     return false;
   }
 
+  function formatArchiveSaveMessage(savedDaily = [], savedRange = [], skipped = [], offline = false) {
+    const summarize = (arr, kind) => {
+      const byFile = new Map();
+      arr.forEach(item => {
+        if (!byFile.has(item.fileName)) {
+          byFile.set(item.fileName, Boolean(item.replaced));
+        }
+      });
+      const replacedNames = [];
+      const addedNames = [];
+      byFile.forEach((isReplaced, name) => {
+        if (isReplaced) replacedNames.push(name);
+        else addedNames.push(name);
+      });
+      const parts = [];
+      if (replacedNames.length) {
+        const preview = replacedNames.length <= 3 ? ` (${replacedNames.join(", ")})` : "";
+        parts.push(`Replaced ${replacedNames.length} existing ${kind} CSV${replacedNames.length === 1 ? "" : "s"}${preview}`);
+      }
+      if (addedNames.length) {
+        const preview = addedNames.length <= 3 ? ` (${addedNames.join(", ")})` : "";
+        parts.push(`Saved ${addedNames.length} new ${kind} CSV${addedNames.length === 1 ? "" : "s"}${preview}`);
+      }
+      return parts;
+    };
+
+    const parts = [
+      ...summarize(savedDaily, "daily"),
+      ...summarize(savedRange, "range")
+    ];
+    if (skipped.length) {
+      parts.push(`Skipped ${skipped.length} invalid file(s): ${skipped.map(s => `${s.fileName} (${s.reason})`).join("; ")}`);
+    }
+    if (!parts.length) return "";
+    const destNote = offline ? " in browser archive (run start_dashboard.bat to save files in daily_csvs/)" : "";
+    return `${parts.join(" · ")}${destNote}`;
+  }
+
   async function persistFilesToArchive(fileObjs) {
     if (!fileObjs || !fileObjs.length) return { savedDaily: [], savedRange: [], skipped: [] };
 
@@ -1203,20 +1254,33 @@
         if (resp.ok) {
           const data = await resp.json();
           state.serverConnected = true;
+          const dailyNameSet = new Set((data.dailyFiles || []).map(x => x.fileName));
+          const rangeNameSet = new Set((data.rangeFiles || []).map(x => x.fileName));
+          state.snapshots = state.snapshots.filter(s => {
+            if (!s.onDisk) return true;
+            if (s.diskFolder === "daily_csvs") return dailyNameSet.has(s.diskFileName);
+            if (s.diskFolder === "range_csvs") return rangeNameSet.has(s.diskFileName);
+            return true;
+          });
           (data.dailyFiles || []).forEach(item => {
-            registerSnapshot(item.csv, item.fileName, null, true, { diskFileName: item.fileName, diskFolder: item.folder || "daily_csvs" });
+            try {
+              registerSnapshot(item.csv, item.fileName, null, true, { diskFileName: item.fileName, diskFolder: item.folder || "daily_csvs" });
+            } catch (err) {
+              console.warn(`Skipped archived daily CSV ${item.fileName}:`, err);
+            }
           });
           (data.rangeFiles || []).forEach(item => {
-            registerSnapshot(item.csv, item.fileName, null, true, { diskFileName: item.fileName, diskFolder: item.folder || "range_csvs" });
+            try {
+              registerSnapshot(item.csv, item.fileName, null, true, { diskFileName: item.fileName, diskFolder: item.folder || "range_csvs" });
+            } catch (err) {
+              console.warn(`Skipped archived range CSV ${item.fileName}:`, err);
+            }
           });
-          const dCount = (data.savedDaily || []).length;
-          const rCount = (data.savedRange || []).length;
-          const skCount = (data.skipped || []).length;
-          if (dCount > 0 || rCount > 0) {
-            state.archiveMessage = `Saved ${dCount} daily CSV(s) (${(data.savedDaily || []).map(x => x.fileName).join(", ")}) to daily_csvs/${rCount ? ` & ${rCount} multi-day CSV(s) to range_csvs/` : ""}`;
-          } else if (skCount > 0) {
-            state.archiveMessage = `Skipped ${skCount} file(s): ${data.skipped.map(s => `${s.fileName} (${s.reason})`).join("; ")}`;
+          if (state.compareSnapshotId && state.compareSnapshotId !== DAILY_ARCHIVE_ID && !state.snapshots.some(s => s.id === state.compareSnapshotId)) {
+            state.compareSnapshotId = null;
           }
+          const msg = formatArchiveSaveMessage(data.savedDaily || [], data.savedRange || [], data.skipped || [], false);
+          if (msg) state.archiveMessage = msg;
           return data;
         } else {
           state.archiveMessage = `Server save failed (HTTP ${resp.status}). Start server via start_dashboard.bat.`;
@@ -1227,6 +1291,8 @@
     }
 
     // Fallback: store parsed daily CSVs in IndexedDB so reload works under file://
+    const existingIdb = await idbLoadDaily();
+    const existingDateKeys = new Set(existingIdb.map(x => x.dateKey));
     const idbItems = [];
     const savedDaily = [];
     fileObjs.forEach(f => {
@@ -1235,7 +1301,8 @@
         if (isDailyMeta(meta)) {
           const dateKey = meta.startDate;
           idbItems.push({ dateKey, fileName: `${dateKey}.csv`, csv: f.csv, updatedAt: new Date().toISOString() });
-          savedDaily.push({ date: dateKey, fileName: `${dateKey}.csv`, originalName: f.fileName });
+          savedDaily.push({ date: dateKey, fileName: `${dateKey}.csv`, originalName: f.fileName, replaced: existingDateKeys.has(dateKey) });
+          existingDateKeys.add(dateKey);
         }
       } catch {
         // Ignore invalid CSV
@@ -1243,7 +1310,7 @@
     });
     if (idbItems.length) {
       await idbSaveDailyList(idbItems);
-      state.archiveMessage = `Saved ${idbItems.length} daily CSV(s) in browser archive (run start_dashboard.bat to also save files in daily_csvs/).`;
+      state.archiveMessage = formatArchiveSaveMessage(savedDaily, [], [], true);
     }
     return { savedDaily, savedRange: [], skipped: [] };
   }
@@ -4602,17 +4669,27 @@
         const files = Array.from(e.target.files || []).filter(f => f.name.toLowerCase().endsWith(".csv"));
         if (!files.length) return;
         const archivePayload = [];
+        let lastSnap = null;
         for (const f of files) {
-          const text = await f.text();
-          archivePayload.push({ fileName: f.name, csv: text });
-          const snap = registerSnapshot(text, f.name, null, true);
-          state.compareSnapshotId = snap.id;
+          try {
+            const text = await f.text();
+            lastSnap = registerSnapshot(text, f.name, null, true);
+            archivePayload.push({ fileName: f.name, csv: text });
+          } catch (err) {
+            alert(`Could not parse ${f.name}: ${err.message}`);
+          }
         }
         e.target.value = "";
+        if (!archivePayload.length) return;
         await persistFilesToArchive(archivePayload);
-        updatePrimarySnapshotDropdown();
-        populateRiderSelector(false);
-        renderRiderScorecard();
+        if (lastSnap) {
+          state.compareSnapshotId = (state.snapshots.find(s => s.id === lastSnap.id) || lastSnap).id;
+        }
+        if (state.customDate.active && state.customDate.from) {
+          applyCustomDateScope(state.customDate.from, state.customDate.to, state.customDate.mode);
+        } else {
+          selectPrimarySnapshot(state.primarySnapshotId || DAILY_ARCHIVE_ID, false);
+        }
       });
     }
 
@@ -9097,11 +9174,12 @@
     });
 
     const isDaily = isDailyMeta(parsed.metadata);
+    const safeBaseName = (String(fileName || "upload.csv").replace(/[^A-Za-z0-9._-]/g, "_") || "upload.csv");
     const id = isDaily
       ? `daily__${parsed.metadata.startDate}`
       : (parsed.metadata.startDate && parsed.metadata.endDate
-          ? `range__${parsed.metadata.startDate}__${parsed.metadata.endDate}__${parsed.metadata.windowDays}`
-          : `${fileName}__${parsed.metadata.period}`);
+          ? `range__${parsed.metadata.startDate}__${parsed.metadata.endDate}`
+          : `${safeBaseName}__${parsed.metadata.period || ""}`);
 
     const snap = {
       id,
@@ -9734,6 +9812,7 @@
       }
       const files = csvScorecardFiles;
       if (!files.length) return;
+      const prevPrimaryId = state.primarySnapshotId;
       let lastSnap = null;
       let uploadedDailyCount = 0;
       const archivePayload = [];
@@ -9749,8 +9828,8 @@
             const dCnt = countDaysInclusive(taggedCustomRange.from, taggedCustomRange.to);
             text = `# Rider scorecard; ${taggedCustomRange.from} to ${taggedCustomRange.to} (${dCnt} days)\n` + text;
           }
-          archivePayload.push({ fileName: file.name, csv: text });
           lastSnap = registerSnapshot(text, file.name, null, true);
+          archivePayload.push({ fileName: file.name, csv: text });
           if (lastSnap?.isDaily) uploadedDailyCount++;
         } catch (err) {
           alert(`Could not parse ${file.name}: ${err.message}`);
@@ -9759,6 +9838,9 @@
 
       if (archivePayload.length) {
         await persistFilesToArchive(archivePayload);
+        if (lastSnap) {
+          lastSnap = state.snapshots.find(s => s.id === lastSnap.id) || lastSnap;
+        }
       }
 
       if (lastSnap) {
@@ -9774,7 +9856,9 @@
             selectPrimarySnapshot(lastSnap.id, false);
           }
         } else if (uploadedDailyCount > 0) {
-          if (dailySnaps.length >= 2) {
+          if (uploadedDailyCount === 1 && prevPrimaryId === lastSnap.id) {
+            selectPrimarySnapshot(lastSnap.id, false);
+          } else if (dailySnaps.length >= 2) {
             selectPrimarySnapshot(DAILY_ARCHIVE_ID, false);
           } else {
             selectPrimarySnapshot(lastSnap.id, false);

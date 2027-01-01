@@ -96,6 +96,43 @@ def list_csv_folder(folder: Path):
     return items
 
 
+def save_scorecard_csv(folder: Path, target_name: str, csv_text: str, start_date: str, end_date: str, is_daily: bool):
+    """Write a CSV file into folder, removing any differently-named CSVs covering the same date/range."""
+    ensure_dirs()
+    safe_target = Path(target_name).name
+    folder_resolved = folder.resolve()
+    target_path = (folder / safe_target).resolve()
+    if target_path.parent != folder_resolved:
+        raise ValueError(f"Invalid target CSV filename: {target_name}")
+
+    replaced = target_path.exists()
+    removed_files = []
+
+    if start_date and end_date:
+        for existing in list(folder.glob("*.csv")):
+            if existing.resolve() == target_path:
+                continue
+            try:
+                ex_meta = parse_csv_metadata(existing.read_text(encoding="utf-8-sig"))
+                ex_s = ex_meta["startDate"]
+                ex_e = ex_meta["endDate"]
+                ex_w = ex_meta["windowDays"]
+                matches_daily = is_daily and (
+                    (ex_s == start_date and ex_e == end_date)
+                    or (ex_s == start_date and ex_w == 1)
+                )
+                matches_range = (not is_daily) and (ex_s == start_date and ex_e == end_date)
+                if matches_daily or matches_range:
+                    existing.unlink()
+                    removed_files.append(existing.name)
+                    replaced = True
+            except Exception:
+                continue
+
+    target_path.write_text(csv_text, encoding="utf-8")
+    return safe_target, replaced, removed_files
+
+
 def _xlsx_col_to_idx(cell_ref: str) -> int:
     letters = "".join(ch for ch in cell_ref if ch.isalpha()).upper()
     idx = 0
@@ -332,21 +369,45 @@ class FleetPulseHandler(SimpleHTTPRequestHandler):
 
                     # Daily CSV: 1 day or start == end
                     if s_date and e_date and (s_date == e_date or w_days == 1):
-                        target_name = f"{s_date}.csv"
-                        target_path = DAILY_DIR / target_name
-                        target_path.write_text(csv_text, encoding="utf-8")
-                        saved_daily.append({"date": s_date, "fileName": target_name, "originalName": orig_name})
+                        target_name, replaced, removed_files = save_scorecard_csv(
+                            DAILY_DIR, f"{s_date}.csv", csv_text, s_date, e_date, is_daily=True
+                        )
+                        saved_daily.append({
+                            "date": s_date,
+                            "fileName": target_name,
+                            "originalName": orig_name,
+                            "replaced": replaced,
+                            "removedFiles": removed_files,
+                        })
                     elif s_date and e_date:
-                        target_name = f"{s_date}_to_{e_date}_{w_days or ''}d.csv"
-                        target_path = RANGE_DIR / target_name
-                        target_path.write_text(csv_text, encoding="utf-8")
-                        saved_range.append({"startDate": s_date, "endDate": e_date, "fileName": target_name, "originalName": orig_name})
+                        target_name, replaced, removed_files = save_scorecard_csv(
+                            RANGE_DIR, f"{s_date}_to_{e_date}_{w_days or ''}d.csv", csv_text, s_date, e_date, is_daily=False
+                        )
+                        saved_range.append({
+                            "startDate": s_date,
+                            "endDate": e_date,
+                            "fileName": target_name,
+                            "originalName": orig_name,
+                            "replaced": replaced,
+                            "removedFiles": removed_files,
+                        })
                     else:
-                        safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", orig_name)
+                        safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", orig_name) or "upload.csv"
+                        if safe_name in (".", ".."):
+                            safe_name = "upload.csv"
                         if not safe_name.lower().endswith(".csv"):
                             safe_name += ".csv"
-                        (RANGE_DIR / safe_name).write_text(csv_text, encoding="utf-8")
-                        saved_range.append({"startDate": "", "endDate": "", "fileName": safe_name, "originalName": orig_name})
+                        target_name, replaced, removed_files = save_scorecard_csv(
+                            RANGE_DIR, safe_name, csv_text, "", "", is_daily=False
+                        )
+                        saved_range.append({
+                            "startDate": "",
+                            "endDate": "",
+                            "fileName": target_name,
+                            "originalName": orig_name,
+                            "replaced": replaced,
+                            "removedFiles": removed_files,
+                        })
 
                 return self._send_json({
                     "ok": True,
