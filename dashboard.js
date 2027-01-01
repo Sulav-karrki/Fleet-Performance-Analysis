@@ -94,6 +94,7 @@
     riderExcludeZeroCash: true,
     riderIncludeResigned: true,
     trendMetric: "avgDailyCash",
+    trendWindow: "10d", // "10d" | "selected" | "all"
     columnPreset: "essentials",
     sortKey: "cash",
     sortDir: "desc",
@@ -101,7 +102,10 @@
       filter: "all", // "all" | "flagged" | "clean" | "early" | "late"
       vehicleFilter: "all", // "all" | "bike" | "scooter"
       sortKey: "outsideDiff",
-      sortDir: "desc"
+      sortDir: "desc",
+      dateMode: "report", // "report" | "custom"
+      dateFrom: "",
+      dateTo: ""
     },
     waOutreach: {
       section: "below1800",
@@ -1469,36 +1473,40 @@
     URL.revokeObjectURL(url);
   }
 
+  function riderMatchesGlobalFilters(r) {
+    const f = state.filters;
+    const q = normalizeSearch(f.search.trim());
+    if (f.workforce === "working" && r.workStatus === "resigned") return false;
+    if (f.workforce === "leave" && r.workStatus !== "leave") return false;
+    if (f.workforce === "resigned" && r.workStatus !== "resigned") return false;
+
+    if (f.tier === "zero" && (r.avgDailyCash || 0) > 0) return false;
+    if (f.tier === "critical" && (r.cashTier !== "critical" || (r.avgDailyCash || 0) <= 0)) return false;
+    if (f.tier !== "all" && f.tier !== "zero" && f.tier !== "critical" && r.cashTier !== f.tier) return false;
+
+    if (f.activity === "active" && r.activeDays === 0) return false;
+    if (f.activity === "full" && r.activeDays < 7) return false;
+    if (f.activity === "core" && (r.activeDays < 5 || r.activeDays > 6)) return false;
+    if (f.activity === "part" && (r.activeDays < 1 || r.activeDays > 4)) return false;
+    if (f.activity === "inactive" && r.activeDays !== 0) return false;
+
+    if (f.bike !== "all" && r.bikeGroup !== f.bike) return false;
+
+    if (f.attention === "attention" && !r.hasAttention) return false;
+    if (f.attention === "clean" && r.hasAttention) return false;
+    if (f.attention === "findings" && r.findingsWaiting <= 0) return false;
+    if (f.attention === "missing" && !(r.missingDocs > 0)) return false;
+
+    if (q && !r.searchBlob.includes(q)) return false;
+    return true;
+  }
+
   function applyFilters() {
     const f = state.filters;
     const q = normalizeSearch(f.search.trim());
     const totalResigned = state.allRiders.filter(r => r.workStatus === "resigned").length;
 
-    state.filteredRiders = state.allRiders.filter(r => {
-      if (f.workforce === "working" && r.workStatus === "resigned") return false;
-      if (f.workforce === "leave" && r.workStatus !== "leave") return false;
-      if (f.workforce === "resigned" && r.workStatus !== "resigned") return false;
-
-      if (f.tier === "zero" && (r.avgDailyCash || 0) > 0) return false;
-      if (f.tier === "critical" && (r.cashTier !== "critical" || (r.avgDailyCash || 0) <= 0)) return false;
-      if (f.tier !== "all" && f.tier !== "zero" && f.tier !== "critical" && r.cashTier !== f.tier) return false;
-
-      if (f.activity === "active" && r.activeDays === 0) return false;
-      if (f.activity === "full" && r.activeDays < 7) return false;
-      if (f.activity === "core" && (r.activeDays < 5 || r.activeDays > 6)) return false;
-      if (f.activity === "part" && (r.activeDays < 1 || r.activeDays > 4)) return false;
-      if (f.activity === "inactive" && r.activeDays !== 0) return false;
-
-      if (f.bike !== "all" && r.bikeGroup !== f.bike) return false;
-
-      if (f.attention === "attention" && !r.hasAttention) return false;
-      if (f.attention === "clean" && r.hasAttention) return false;
-      if (f.attention === "findings" && r.findingsWaiting <= 0) return false;
-      if (f.attention === "missing" && !(r.missingDocs > 0)) return false;
-
-      if (q && !r.searchBlob.includes(q)) return false;
-      return true;
-    });
+    state.filteredRiders = state.allRiders.filter(riderMatchesGlobalFilters);
 
     const isFiltered = f.workforce !== "all" || f.tier !== "all" || f.activity !== "all" || f.bike !== "all" || f.attention !== "all" || q !== "";
     document.getElementById("btn-clear-filters").classList.toggle("hidden", !isFiltered);
@@ -2996,12 +3004,12 @@
     });
 
     const metricCfg = {
-      avgDailyCash: { label: "Avg Daily Cash (NPR/d)", fmt: v => fmtNPR(v, 0), decimals: 0 },
+      avgDailyCash: { label: "Cash Collection (NPR/d)", fmt: v => fmtNPR(v, 0), decimals: 0 },
       avgRidesPerDay: { label: "Avg Rides / Active Day", fmt: v => fmtNum(v, 1), decimals: 1 },
       avgDailyOnlineHours: { label: "Avg Daily Online Hours", fmt: v => fmtNum(v, 1) + "h", decimals: 1 },
       cashPerHour: { label: "Hourly Yield (NPR/hr)", fmt: v => fmtNPR(v, 0) + "/hr", decimals: 0 },
       avgFare: { label: "Average Fare (NPR)", fmt: v => fmtNPR(v, 1), decimals: 1 }
-    }[metricKey] || { label: "Avg Daily Cash (NPR/d)", fmt: v => fmtNPR(v, 0), decimals: 0 };
+    }[metricKey] || { label: "Cash Collection (NPR/d)", fmt: v => fmtNPR(v, 0), decimals: 0 };
 
     const points = snaps.map(snap => {
       const match = findRiderInSnapshot(snap, r);
@@ -4340,18 +4348,18 @@
             </p>
           </div>
           <div class="compare-panel-controls no-print">
-            ${(state.customDate.active || scope.mode === "daily_slice") ? `
-              <button id="btn-toggle-full-trend" class="chip ${state.customDate.showFullTrend ? "active" : ""}" type="button" title="Toggle between selected date(s) only and full multi-week trend">
-                ${state.customDate.showFullTrend ? "Showing Full Trend" : (scope.mode === "daily_slice" ? `Selected ${scope.actualDays}d Only` : "Selected Date Only")}
-              </button>
-            ` : ""}
+            <select id="trend-window-select" title="Select days plotted in line chart (10 days by default)">
+              <option value="10d" ${state.trendWindow === "10d" ? "selected" : ""}>Chart: Latest 10 Days</option>
+              ${(state.customDate.active || scope.mode === "daily_slice") ? `<option value="selected" ${state.trendWindow === "selected" ? "selected" : ""}>Chart: Selected (${scope.windowDays}d)</option>` : ""}
+              <option value="all" ${state.trendWindow === "all" ? "selected" : ""}>Chart: All History</option>
+            </select>
             <select id="compare-snapshot-select" title="Choose comparison snapshot period">
               ${otherSnaps.length
                 ? otherSnaps.map(s => `<option value="${escHtml(s.id)}" ${compareSnap && s.id === compareSnap.id ? "selected" : ""}>vs ${escHtml(s.label)} (${escHtml(s.metadata.period)})</option>`).join("")
                 : `<option value="">Upload a 1d/3d/prev-week CSV to compare</option>`}
             </select>
             <select id="trend-metric-select" title="Select metric for trend line chart">
-              <option value="avgDailyCash" ${state.trendMetric === "avgDailyCash" ? "selected" : ""}>Trend: Avg Daily Cash</option>
+              <option value="avgDailyCash" ${state.trendMetric === "avgDailyCash" ? "selected" : ""}>Trend: Cash Collection (10d Default)</option>
               <option value="avgRidesPerDay" ${state.trendMetric === "avgRidesPerDay" ? "selected" : ""}>Trend: Rides / Day</option>
               <option value="avgDailyOnlineHours" ${state.trendMetric === "avgDailyOnlineHours" ? "selected" : ""}>Trend: Online Hours / Day</option>
               <option value="cashPerHour" ${state.trendMetric === "cashPerHour" ? "selected" : ""}>Trend: Hourly Yield (NPR/hr)</option>
@@ -4509,12 +4517,7 @@
       if (!combinedHist.length) {
         trendNotesEl.innerHTML = "";
       } else {
-        const plottedRanges = (() => {
-          const dailySnaps = getDailySnapshots();
-          const useDaily = dailySnaps.length >= 2 && (state.primarySnapshotId === DAILY_ARCHIVE_ID || state.customDate.matchType === "daily" || state.customDate.matchType === "partial_daily" || getPrimarySnapshot()?.isDaily);
-          const list = useDaily ? dailySnaps : state.snapshots;
-          return list.map(s => ({ s: s.metadata.startDate, e: s.metadata.endDate }));
-        })();
+        const plottedRanges = getTrendSnapshots(scope).map(s => ({ s: s.metadata.startDate, e: s.metadata.endDate }));
         trendNotesEl.innerHTML = combinedHist.map(ev => {
           const onChart = plottedRanges.some(rng => rng.s && rng.e && ev.effectiveDate >= rng.s && ev.effectiveDate <= rng.e);
           if (ev.kind === "wa_sent") {
@@ -4575,10 +4578,11 @@
         renderRiderScorecard();
       });
     }
-    const fullTrendBtn = document.getElementById("btn-toggle-full-trend");
-    if (fullTrendBtn) {
-      fullTrendBtn.addEventListener("click", () => {
-        state.customDate.showFullTrend = !state.customDate.showFullTrend;
+    const twSel = document.getElementById("trend-window-select");
+    if (twSel) {
+      twSel.addEventListener("change", e => {
+        state.trendWindow = e.target.value;
+        state.customDate.showFullTrend = e.target.value === "all";
         renderRiderScorecard();
       });
     }
@@ -4659,14 +4663,18 @@
     });
   }
 
-  function buildTrendLineSVGElement(r, metricKey, scope = null) {
+  function getTrendSnapshots(scope = null) {
     const dailySnaps = getDailySnapshots();
     const activePrimary = getPrimarySnapshot();
+    const winMode = (state.trendWindow === "selected" && !(scope?.mode === "daily_slice" || state.customDate.active))
+      ? "10d"
+      : (state.trendWindow || "10d");
     const useDailySeries = dailySnaps.length >= 2 && (
       state.primarySnapshotId === DAILY_ARCHIVE_ID
       || state.customDate.matchType === "daily"
       || state.customDate.matchType === "partial_daily"
       || activePrimary?.isDaily
+      || winMode === "10d"
     );
 
     let snaps = useDailySeries
@@ -4676,29 +4684,46 @@
           const kb = `${b.metadata.endDate || ""}_${String(b.metadata.windowDays).padStart(2, "0")}`;
           return ka.localeCompare(kb);
         });
-    if (scope?.mode === "daily_slice" && !state.customDate.showFullTrend && scope.startDate && scope.endDate) {
-      const scoped = snaps.filter(s =>
-        s.metadata.startDate && s.metadata.endDate
-        && s.metadata.startDate >= scope.startDate
-        && s.metadata.endDate <= scope.endDate
-      );
-      if (scoped.length) snaps = scoped;
-    } else if (state.customDate.active && !state.customDate.showFullTrend && state.customDate.from && state.customDate.to) {
-      const scoped = snaps.filter(s =>
-        s.metadata.startDate && s.metadata.endDate
-        && s.metadata.startDate >= state.customDate.from
-        && s.metadata.endDate <= state.customDate.to
-      );
-      if (scoped.length) snaps = scoped;
+
+    if (winMode === "selected") {
+      if (scope?.mode === "daily_slice" && scope.startDate && scope.endDate) {
+        const scoped = snaps.filter(s =>
+          s.metadata.startDate && s.metadata.endDate
+          && s.metadata.startDate >= scope.startDate
+          && s.metadata.endDate <= scope.endDate
+        );
+        if (scoped.length) snaps = scoped;
+      } else if (state.customDate.active && state.customDate.from && state.customDate.to) {
+        const scoped = snaps.filter(s =>
+          s.metadata.startDate && s.metadata.endDate
+          && s.metadata.startDate >= state.customDate.from
+          && s.metadata.endDate <= state.customDate.to
+        );
+        if (scoped.length) snaps = scoped;
+      }
+    } else if (winMode === "10d") {
+      const capEnd = (scope?.mode === "daily_slice" && scope.endDate)
+        ? scope.endDate
+        : (state.customDate.active && state.customDate.to ? state.customDate.to : "");
+      if (capEnd && useDailySeries) {
+        const capped = snaps.filter(s => s.metadata.endDate && s.metadata.endDate <= capEnd);
+        if (capped.length) snaps = capped;
+      }
+      snaps = snaps.slice(-10);
     }
+    return snaps;
+  }
+
+  function buildTrendLineSVGElement(r, metricKey, scope = null) {
+    const snaps = getTrendSnapshots(scope);
 
     const metricCfg = {
-      avgDailyCash: { label: "Avg Daily Cash (NPR/d)", fmt: v => fmtNPR(v, 0), decimals: 0 },
+      avgDailyCash: { label: "Cash Collection (NPR/d)", fmt: v => fmtNPR(v, 0), decimals: 0 },
       avgRidesPerDay: { label: "Avg Rides / Active Day", fmt: v => fmtNum(v, 1), decimals: 1 },
       avgDailyOnlineHours: { label: "Avg Daily Online Hours", fmt: v => fmtNum(v, 1) + "h", decimals: 1 },
       cashPerHour: { label: "Hourly Yield (NPR/hr)", fmt: v => fmtNPR(v, 0) + "/hr", decimals: 0 },
       avgFare: { label: "Average Fare (NPR)", fmt: v => fmtNPR(v, 1), decimals: 1 }
-    }[metricKey] || { label: "Avg Daily Cash (NPR/d)", fmt: v => fmtNPR(v, 0), decimals: 0 };
+    }[metricKey] || { label: "Cash Collection (NPR/d)", fmt: v => fmtNPR(v, 0), decimals: 0 };
 
     const historyList = r.workStatusHistory || [];
     const waSentList = getRiderWaSentHistory(r).map(ev => ({
@@ -7933,11 +7958,133 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `gate-time-analysis-${state.metadata.startDate || "report"}.csv`;
+    const safePeriod = (state._lastTimePeriodLabel || state.metadata.startDate || "report").replace(/[^a-z0-9_-]+/gi, "-");
+    a.download = `gate-time-analysis-${safePeriod}.csv`;
     document.body.appendChild(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
+  }
+
+  function resolveTimeTabScope(reportRiders) {
+    const fromEl = document.getElementById("time-date-from");
+    const toEl = document.getElementById("time-date-to");
+    const resetBtn = document.getElementById("btn-reset-time-date");
+    const pillEl = document.getElementById("time-date-scope-pill");
+    const dailySnaps = getDailySnapshots();
+
+    const syncPresetChips = activeVal => {
+      document.querySelectorAll("[data-time-range]").forEach(btn => {
+        btn.classList.toggle("active", btn.dataset.timeRange === activeVal);
+      });
+    };
+
+    if (state.timePrefs.dateMode !== "custom" || (!state.timePrefs.dateFrom && !state.timePrefs.dateTo)) {
+      const defFrom = state.metadata.startDate || (dailySnaps[0]?.metadata.startDate || "");
+      const defTo = state.metadata.endDate || (dailySnaps[dailySnaps.length - 1]?.metadata.endDate || "");
+      if (fromEl && document.activeElement !== fromEl) fromEl.value = defFrom;
+      if (toEl && document.activeElement !== toEl) toEl.value = defTo;
+      if (resetBtn) resetBtn.classList.add("hidden");
+      syncPresetChips("report");
+      if (pillEl) {
+        pillEl.textContent = `Report Period (${state.metadata.period || "Loaded"})`;
+        pillEl.className = "pill pill-info";
+      }
+      return {
+        riders: reportRiders,
+        periodLabel: state.metadata.period || "Loaded Period",
+        isCustom: false,
+        noDataForRange: false
+      };
+    }
+
+    let from = state.timePrefs.dateFrom || state.timePrefs.dateTo;
+    let to = state.timePrefs.dateTo || from;
+    if (to < from) [from, to] = [to, from];
+    state.timePrefs.dateFrom = from;
+    state.timePrefs.dateTo = to;
+
+    if (fromEl && document.activeElement !== fromEl) fromEl.value = from;
+    if (toEl && document.activeElement !== toEl) toEl.value = to;
+    if (resetBtn) resetBtn.classList.remove("hidden");
+
+    let matchedPreset = "";
+    if (dailySnaps.length) {
+      for (const n of [1, 3, 7, 10]) {
+        const sl = dailySnaps.slice(-n);
+        if (sl.length && sl[0].metadata.startDate === from && sl[sl.length - 1].metadata.endDate === to) {
+          matchedPreset = String(n);
+          break;
+        }
+      }
+    }
+    syncPresetChips(matchedPreset);
+
+    const periodText = from === to ? from : `${from} to ${to}`;
+    const dailyInRange = dailySnaps.filter(s =>
+      s.metadata.startDate && s.metadata.endDate
+      && s.metadata.startDate >= from && s.metadata.endDate <= to
+    );
+
+    if (dailyInRange.length >= 1) {
+      const rawRiders = (dailyInRange.length === 1 && from === to)
+        ? dailyInRange[0].riders
+        : synthesizeCombinedRiders(dailyInRange, from, to, dailyInRange.length);
+      const filtered = rawRiders.filter(riderMatchesGlobalFilters);
+      const spanInfo = `${dailyInRange.length} daily CSV${dailyInRange.length === 1 ? "" : "s"}`;
+      if (pillEl) {
+        pillEl.textContent = `Custom: ${periodText} (${spanInfo})`;
+        pillEl.className = "pill pill-ok";
+      }
+      return {
+        riders: filtered,
+        periodLabel: `${periodText} · ${spanInfo}`,
+        isCustom: true,
+        noDataForRange: false
+      };
+    }
+
+    const exactSnap = state.snapshots.find(s => s.metadata.startDate === from && s.metadata.endDate === to);
+    if (exactSnap) {
+      const filtered = exactSnap.riders.filter(riderMatchesGlobalFilters);
+      if (pillEl) {
+        pillEl.textContent = `Custom: ${periodText} (Snapshot)`;
+        pillEl.className = "pill pill-ok";
+      }
+      return {
+        riders: filtered,
+        periodLabel: exactSnap.metadata.period || periodText,
+        isCustom: true,
+        noDataForRange: false
+      };
+    }
+
+    const partition = findNonOverlappingPartition(from, to);
+    if (partition) {
+      const combined = synthesizeCombinedRiders(partition, from, to);
+      const filtered = combined.filter(riderMatchesGlobalFilters);
+      if (pillEl) {
+        pillEl.textContent = `Custom: ${periodText} (Combined)`;
+        pillEl.className = "pill pill-ok";
+      }
+      return {
+        riders: filtered,
+        periodLabel: periodText,
+        isCustom: true,
+        noDataForRange: false
+      };
+    }
+
+    if (pillEl) {
+      pillEl.textContent = `No CSV for ${periodText}`;
+      pillEl.className = "pill pill-warn";
+    }
+    return {
+      riders: [],
+      periodLabel: periodText,
+      isCustom: true,
+      noDataForRange: true
+    };
   }
 
   function renderTimeTab(riders) {
@@ -7946,7 +8093,34 @@
     const exportBtn = document.getElementById("btn-export-time-csv");
     const bannerEl = document.getElementById("time-date-banner");
 
-    const data = computeTimeGateAnalysis(riders);
+    const timeScope = resolveTimeTabScope(riders);
+    state._lastTimePeriodLabel = timeScope.periodLabel;
+
+    if (timeScope.noDataForRange) {
+      if (badgeEl) badgeEl.textContent = "0";
+      if (exportBtn) exportBtn.classList.add("hidden");
+      const dailySnaps = getDailySnapshots();
+      const availTxt = dailySnaps.length
+        ? `${dailySnaps[0].metadata.startDate} to ${dailySnaps[dailySnaps.length - 1].metadata.endDate} (${dailySnaps.length} daily CSVs)`
+        : (state.metadata.period || "Loaded report");
+      if (bannerEl) bannerEl.textContent = `No uploaded scorecard CSV covers ${timeScope.periodLabel}. Available loaded range: ${availTxt}.`;
+      if (bodyEl) {
+        bodyEl.innerHTML = `
+          <section class="card panel cost-empty-state">
+            <h3>No Loaded CSV Data for ${escHtml(timeScope.periodLabel)}</h3>
+            <p>Available loaded dates: <strong>${escHtml(availTxt)}</strong>. Pick dates inside your loaded CSVs or switch back to the report period.</p>
+            <button id="btn-time-empty-reset" class="btn btn-primary" type="button">Reset to Report Period</button>
+          </section>
+        `;
+        document.getElementById("btn-time-empty-reset")?.addEventListener("click", () => {
+          state.timePrefs.dateMode = "report";
+          renderTimeTab(state.filteredRiders);
+        });
+      }
+      return;
+    }
+
+    const data = computeTimeGateAnalysis(timeScope.riders);
     if (!data) {
       if (badgeEl) badgeEl.textContent = "0";
       if (exportBtn) exportBtn.classList.add("hidden");
@@ -7956,7 +8130,7 @@
           <section class="card panel cost-empty-state">
             <h3>No Gate Time Columns in Loaded CSV</h3>
             <p>
-              The currently active snapshot does not contain <code>Exit time</code>, <code>Entry time</code>, or <code>Hrs outside</code> columns.
+              The selected date range (<strong>${escHtml(timeScope.periodLabel)}</strong>) does not contain <code>Exit time</code>, <code>Entry time</code>, or <code>Hrs outside</code> columns.
               Upload a CSV that includes gate exit/entry columns to flag <strong>Hrs Outside &gt; Working Hours + 2 hrs</strong> and analyze cash collection vs. exit time.
             </p>
           </section>
@@ -7968,13 +8142,13 @@
     if (data.emptyDueToZeroWork) {
       if (badgeEl) badgeEl.textContent = "0";
       if (exportBtn) exportBtn.classList.add("hidden");
-      if (bannerEl) bannerEl.textContent = `0 working riders in Gate & Time (${data.ignoredZeroWorkCount} riders with 0 working hours excluded).`;
+      if (bannerEl) bannerEl.textContent = `0 working riders in Gate & Time for ${timeScope.periodLabel} (${data.ignoredZeroWorkCount} riders with 0 working hours excluded).`;
       if (bodyEl) {
         bodyEl.innerHTML = `
           <section class="card panel cost-empty-state">
             <h3>No Riders With Working Hours &gt; 0</h3>
             <p>
-              All <strong>${data.ignoredZeroWorkCount}</strong> rider record(s) in the current filter have <strong>0 working hours</strong> and are ignored in the Gate &amp; Time tab.
+              All <strong>${data.ignoredZeroWorkCount}</strong> rider record(s) in <strong>${escHtml(timeScope.periodLabel)}</strong> have <strong>0 working hours</strong> and are ignored in the Gate &amp; Time tab.
             </p>
           </section>
         `;
@@ -7986,7 +8160,7 @@
     if (exportBtn) exportBtn.classList.remove("hidden");
     if (bannerEl) {
       const ignNote = data.ignoredZeroWorkCount > 0 ? ` · ${data.ignoredZeroWorkCount} w/ 0 working hrs excluded` : "";
-      bannerEl.textContent = `Showing ${data.gateRiders.length} riders with working hours > 0 for ${state.metadata.period}${ignNote} · ${data.flaggedRiders.length} flagged (> +2.0 hrs outside vs. working hours).`;
+      bannerEl.textContent = `Showing ${data.gateRiders.length} riders with working hours > 0 for ${timeScope.periodLabel}${ignNote} · ${data.flaggedRiders.length} flagged (> +2.0 hrs outside vs. working hours).`;
     }
 
     if (state.timePrefs.filter === "zeroOnline") state.timePrefs.filter = "all";
@@ -8023,7 +8197,7 @@
     const briefHtml = `
       <article class="brief-banner">
         <div>
-          <h3>Gate Hours vs. Working Hours Brief · ${escHtml(state.metadata.period)}</h3>
+          <h3>Gate Hours vs. Working Hours Brief · ${escHtml(timeScope.periodLabel)}</h3>
           <p>
             Fleet logged <strong>${fmtNum(data.totalHrsOutside, 1)} hrs outside</strong> (<strong>${fmtNum(data.avgOutsidePerDay, 1)}h/gate day</strong>) vs.
             <strong>${fmtNum(data.totalWorkingHours, 1)} working hours</strong> (<strong>${fmtNum(data.avgWorkingPerDay, 1)}h/d</strong>) — a total unworked outside gap of
@@ -9409,6 +9583,52 @@
     });
     document.getElementById("btn-export-time-csv")?.addEventListener("click", () => {
       if (state._lastTimeGateRows?.length) exportTimeGateCSV(state._lastTimeGateRows);
+    });
+
+    // Gate & Time dedicated date range picker controls
+    document.querySelectorAll("[data-time-range]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const val = btn.dataset.timeRange;
+        if (val === "report") {
+          state.timePrefs.dateMode = "report";
+          renderTimeTab(state.filteredRiders);
+          return;
+        }
+        const n = Number(val);
+        const dailySnaps = getDailySnapshots();
+        if (dailySnaps.length && n >= 1) {
+          const slice = dailySnaps.slice(-n);
+          state.timePrefs.dateMode = "custom";
+          state.timePrefs.dateFrom = slice[0].metadata.startDate || "";
+          state.timePrefs.dateTo = slice[slice.length - 1].metadata.endDate || "";
+        } else {
+          state.timePrefs.dateMode = "report";
+        }
+        renderTimeTab(state.filteredRiders);
+      });
+    });
+    const applyTimeRange = () => {
+      const fromVal = document.getElementById("time-date-from")?.value || "";
+      const toVal = document.getElementById("time-date-to")?.value || fromVal;
+      if (!fromVal && !toVal) {
+        state.timePrefs.dateMode = "report";
+      } else {
+        state.timePrefs.dateMode = "custom";
+        state.timePrefs.dateFrom = fromVal || toVal;
+        state.timePrefs.dateTo = toVal || fromVal;
+      }
+      renderTimeTab(state.filteredRiders);
+    };
+    document.getElementById("btn-apply-time-date")?.addEventListener("click", applyTimeRange);
+    document.getElementById("time-date-from")?.addEventListener("keydown", e => {
+      if (e.key === "Enter") { e.preventDefault(); applyTimeRange(); }
+    });
+    document.getElementById("time-date-to")?.addEventListener("keydown", e => {
+      if (e.key === "Enter") { e.preventDefault(); applyTimeRange(); }
+    });
+    document.getElementById("btn-reset-time-date")?.addEventListener("click", () => {
+      state.timePrefs.dateMode = "report";
+      renderTimeTab(state.filteredRiders);
     });
 
     // Print buttons

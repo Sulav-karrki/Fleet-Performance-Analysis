@@ -630,6 +630,34 @@
         </div>
       </div>
 
+      <section class="card panel cost-toolbar-card no-print">
+        <div class="cost-toolbar-row">
+          <div class="cost-control-group">
+            <span class="quick-label">Date Range:</span>
+            <div class="chip-tabs" id="time-date-presets">
+              <button class="chip active" data-time-range="report" type="button">Report Period</button>
+              <button class="chip" data-time-range="1" type="button">Latest 1d</button>
+              <button class="chip" data-time-range="3" type="button">Latest 3d</button>
+              <button class="chip" data-time-range="7" type="button">Latest 7d</button>
+              <button class="chip" data-time-range="10" type="button">Latest 10d</button>
+            </div>
+          </div>
+          <div class="cost-control-group">
+            <div class="filter-group">
+              <label for="time-date-from">From</label>
+              <input id="time-date-from" type="date" />
+            </div>
+            <div class="filter-group">
+              <label for="time-date-to">To</label>
+              <input id="time-date-to" type="date" />
+            </div>
+            <button id="btn-apply-time-date" class="btn btn-primary btn-xs" type="button">Apply Range</button>
+            <button id="btn-reset-time-date" class="btn btn-ghost btn-xs hidden" type="button">Reset</button>
+            <span id="time-date-scope-pill" class="pill pill-info">Report Period</span>
+          </div>
+        </div>
+      </section>
+
       <div id="time-content-body"></div>
     </section>
   </main>
@@ -639,6 +667,6 @@
   </footer>
 
   <script src="default-data.js?v=20261211b"></script>
-  <script src="dashboard.js?v=20261213g"></script>
+  <script src="dashboard.js?v=20261213h"></script>
 </body>
 </html>
